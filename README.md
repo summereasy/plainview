@@ -41,7 +41,7 @@ Limitations to keep in mind:
 
 - **Mermaid**: export waits for in-page Mermaid rendering to finish before downloading.
 - **Images**: local (`file://`) images are inlined as base64 data URIs so the exported file stays portable. Images over 200KB or wider than 720px are downscaled (max width 720px, max long side 2400px for tall screenshots) and re-encoded as JPEG (quality 82) to keep the file small. Remote `http(s)://` images keep their original URLs and require network access.
-- **KaTeX**: exported HTML loads KaTeX CSS from jsDelivr, so math styling requires network access when viewing the file offline.
+- **KaTeX**: the KaTeX stylesheet is inlined into the exported file, and only when the document actually contains math. Documents without formulas have no external requests at all; documents with math fetch the math fonts from jsDelivr, so glyphs need network access (layout is correct without it, and fallback glyphs are shown while the fonts load).
 
 ## Export HTML From the CLI
 

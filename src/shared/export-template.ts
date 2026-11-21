@@ -1,7 +1,36 @@
+import katexRawCss from 'katex/dist/katex.min.css?raw'
 import type { LightTheme, DarkTheme } from './types'
 
-// KaTeX CSS 走 CDN, 与扩展内页面共用同一版本.
+// KaTeX 字体走 CDN. 改 katex 依赖版本时要同步改这里.
 export const KATEX_VERSION = '0.16.45'
+const KATEX_CDN_BASE = `https://cdn.jsdelivr.net/npm/katex@${KATEX_VERSION}/dist`
+
+/** katex 生成的 class: katex / katex-display / katex-error */
+const KATEX_MARKUP_RE = /class="[^"]*\bkatex\b/
+
+/** 正文里真的有公式, 才需要 KaTeX 样式 */
+export function containsKatex(bodyHtml: string): boolean {
+  return KATEX_MARKUP_RE.test(bodyHtml)
+}
+
+let cachedInlineKatexCss: string | null = null
+
+/**
+ * 内联版 KaTeX 样式 (只在有公式的文档里输出).
+ *
+ * 以前是 <head> 里一个指向 jsDelivr 的 <link>: 外链样式会阻塞首屏绘制,
+ * 国内一个 24KB 的 CSS 就能把 FCP 拖到 2s 以上, 而且没公式的文档也要为它
+ * 买单. 内联之后没有阻塞请求, 排版立刻正确; 字体仍从 CDN 取, 并把
+ * font-display 从 block 改成 swap, 字体没到位时先用 fallback 字形显示,
+ * 不会隐形 3 秒.
+ */
+function getInlineKatexCss(): string {
+  if (cachedInlineKatexCss) return cachedInlineKatexCss
+  cachedInlineKatexCss = katexRawCss
+    .replace(/font-display:block/g, 'font-display:swap')
+    .replace(/url\(fonts\//g, `url(${KATEX_CDN_BASE}/fonts/`)
+  return cachedInlineKatexCss
+}
 
 export type ExportTheme =
   | 'light' | 'dark' | 'nordic' | 'claude' | 'catppuccin' | 'tokyo-night' | 'github-dark' | 'everforest'
@@ -665,6 +694,7 @@ export function buildHtmlDocument(options: {
 }): string {
   const { bodyHtml, title, lightTheme, darkTheme, initialTheme, css } = options
   const safeTitle = escapeHtml(title)
+  const katexCss = containsKatex(bodyHtml) ? `  <style>${getInlineKatexCss()}</style>\n` : ''
 
   return `<!DOCTYPE html>
 <html lang="zh-CN" data-mdr-theme="${initialTheme}" data-mdr-light="${lightTheme}" data-mdr-dark="${darkTheme}">
@@ -673,8 +703,7 @@ export function buildHtmlDocument(options: {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <title>${safeTitle}</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@${KATEX_VERSION}/dist/katex.min.css" crossorigin="anonymous">
-  <style>${css}</style>
+${katexCss}  <style>${css}</style>
 </head>
 <body>
   <script>${LIGHTBOX_SCRIPT}</script>
