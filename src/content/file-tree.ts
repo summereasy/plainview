@@ -68,7 +68,7 @@ export function parseDirectoryListing(html: string, directoryURL: string): FileT
 }
 
 function isMarkdownFile(url: string): boolean {
-  return /\.(md|mdx|mdc|mkd|markdown|txt)(?:[?#].*)?$/i.test(url)
+  return /\.(md|mdx|mdc|mkd|markdown|txt|jsonl)(?:[?#].*)?$/i.test(url)
 }
 
 function parseAnchorDirectoryListing(doc: Document, currentHref: string): FileTreeEntry[] {

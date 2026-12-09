@@ -122,6 +122,19 @@ watch(
 
       <label class="popup__row">
         <span>
+          <strong>JSONL Session Viewer</strong>
+          <small>Render recognized agent session logs</small>
+        </span>
+        <TSwitch
+          v-model="data.enableJsonlViewer"
+          :disabled="!data.enable"
+          @change="(v: boolean | string | number) => updateStorage('enableJsonlViewer', v as boolean)"
+          size="small"
+        />
+      </label>
+
+      <label class="popup__row">
+        <span>
           <strong>Centered</strong>
           <small>Use a focused reading width</small>
         </span>
