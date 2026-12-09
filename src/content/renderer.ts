@@ -21,17 +21,22 @@ function escapeHtml(str: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function sanitizeClassToken(str: string): string {
+  return str.replace(/[^a-zA-Z0-9_-]/g, '')
 }
 // Lazy mermaid: outputs <div> placeholders; actual rendering is async in renderer-entry.
 export const mermaidBlocks: string[] = []
 
-function lazyMermaidPlugin(md: any) {
+function lazyMermaidPlugin(md: any, targetBlocks: string[] = mermaidBlocks) {
   const renderer = md.renderer.rules.fence.bind(md.renderer.rules)
   md.renderer.rules.fence = (tokens: any[], idx: number, opts: any, env: any, self: any) => {
     const token = tokens[idx]
     if (token.info.trim() === 'mermaid') {
-      const blockIdx = mermaidBlocks.length
-      mermaidBlocks.push(token.content.trim())
+      const blockIdx = targetBlocks.length
+      targetBlocks.push(token.content.trim())
       return `<div class="mermaid-placeholder" data-mermaid-idx="${blockIdx}"></div>`
     }
     return renderer(tokens, idx, opts, env, self)
@@ -53,7 +58,7 @@ function getThemeMd(theme: ResolvedTheme): 'dark' | 'default' {
   return theme === 'dark' || theme === 'nordic' || theme === 'catppuccin' || theme === 'tokyo-night' || theme === 'github-dark' || theme === 'everforest' ? 'dark' : 'default'
 }
 
-type PluginFactory = (opts: { theme: ResolvedTheme }) => [unknown, ...unknown[]]
+type PluginFactory = (opts: { theme: ResolvedTheme; mermaidTarget?: string[] }) => [unknown, ...unknown[]]
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const PLUGINS: Record<string, any[] | PluginFactory> = {
@@ -63,7 +68,7 @@ const PLUGINS: Record<string, any[] | PluginFactory> = {
   Ins: [mIns],
   Abbr: [mAbbr],
   Katex: [mKatex, { strict: false, throwOnError: false }],
-  Mermaid: [lazyMermaidPlugin],
+  Mermaid: ({ mermaidTarget }) => [lazyMermaidPlugin, mermaidTarget ?? mermaidBlocks],
   Mark: [mMark],
   Deflist: [mDeflist],
   Footnote: [mFootnote],
@@ -77,11 +82,12 @@ export interface RenderOptions {
   config?: MdOptions
   plugins?: MdPlugin[]
   theme?: ResolvedTheme
+  mermaidTarget?: string[]
 }
 
 let mdInstance: MarkdownIt | null = null
 
-function initMarkdownIt({ config = {}, plugins = [...MD_PLUGINS], theme = 'light' }: RenderOptions = {}): MarkdownIt {
+function initMarkdownIt({ config = {}, plugins = [...MD_PLUGINS], theme = 'light', mermaidTarget }: RenderOptions = {}): MarkdownIt {
   const md = new MarkdownIt({
     html: true,
     breaks: false,
@@ -89,16 +95,19 @@ function initMarkdownIt({ config = {}, plugins = [...MD_PLUGINS], theme = 'light
     xhtmlOut: true,
     typographer: true,
     highlight(str: string, language: string) {
+      const safeLangAttr = language ? escapeHtml(language) : ''
       if (language && hljs.getLanguage(language)) {
         try {
           const highlighted = hljs.highlight(str, { language, ignoreIllegals: true }).value
-          return `<pre class="hljs-pre"><code class="hljs" lang="${language}">${highlighted}</code>${copyBtnHtml}</pre>`
+          return `<pre class="hljs-pre"><code class="hljs" lang="${safeLangAttr}">${highlighted}</code>${copyBtnHtml}</pre>`
         } catch {
           // fall through
         }
       }
       const code = escapeHtml(str)
-      return `<pre class="hljs-pre"><code class="hljs ${language || ''}">${code}</code>${copyBtnHtml}</pre>`
+      const safeLangClass = language ? sanitizeClassToken(language) : ''
+      const className = safeLangClass ? `hljs ${safeLangClass}` : 'hljs'
+      return `<pre class="hljs-pre"><code class="${className}">${code}</code>${copyBtnHtml}</pre>`
     },
     ...config,
   })
@@ -124,7 +133,7 @@ function initMarkdownIt({ config = {}, plugins = [...MD_PLUGINS], theme = 'light
     let plugin = PLUGINS[name]
     if (!plugin) continue
     if (typeof plugin === 'function') {
-      plugin = plugin({ theme })
+      plugin = plugin({ theme, mermaidTarget })
     }
     // plugin is always [PluginWithOptions, ...opts] at this point
     const [p, ...opts] = plugin as [any, ...any[]]
@@ -138,6 +147,26 @@ function initMarkdownIt({ config = {}, plugins = [...MD_PLUGINS], theme = 'light
 function removeFrontmatter(content: string): string {
   const fmRegex = /^---[\s\S]+?---\n/
   return content.replace(fmRegex, '')
+}
+
+export function resetMermaidBlocks(): void {
+  mermaidBlocks.length = 0
+}
+
+export function highlightCode(code: string, language?: string): string {
+  if (language && hljs.getLanguage(language)) {
+    try {
+      return hljs.highlight(code, { language, ignoreIllegals: true }).value
+    } catch {
+      // fall through to escaped plain text
+    }
+  }
+  return escapeHtml(code)
+}
+
+export function createMarkdownRenderer(options?: RenderOptions): (code: string) => string {
+  const md = initMarkdownIt(options)
+  return (code: string) => md.render(code)
 }
 
 interface MdRenderFn {

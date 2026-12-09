@@ -2,6 +2,14 @@
 const SPLASH_ID = 'md-reader-splash'
 const SPLASH_STYLE_ID = 'md-reader-splash-style'
 const RAW_MARKDOWN_CONTENT_TYPES = ['text/plain', 'text/markdown', 'text/x-markdown']
+const RAW_JSONL_CONTENT_TYPES = [
+  'text/plain',
+  'application/jsonl',
+  'application/x-ndjson',
+  'application/ndjson',
+  'application/jsonlines',
+  'application/json',
+]
 
 type SplashTheme = 'light' | 'dark'
 
@@ -14,6 +22,10 @@ function isMarkdownLikePath(): boolean {
   return /\.(md|mdx|mdc|mkd|txt|markdown)$/i.test(location.pathname)
 }
 
+function isJsonlPath(): boolean {
+  return /\.jsonl$/i.test(location.pathname)
+}
+
 function isFileURL(): boolean {
   return location.protocol === 'file:'
 }
@@ -22,10 +34,24 @@ function isRawTextDocument(): boolean {
   return RAW_MARKDOWN_CONTENT_TYPES.includes(document.contentType.toLowerCase())
 }
 
+function isRawJsonlDocument(): boolean {
+  return RAW_JSONL_CONTENT_TYPES.includes(document.contentType.toLowerCase())
+}
+
 function isRenderableTextPage(): boolean {
   return isFileURL()
     ? isMarkdownLikePath()
     : isMarkdownLikePath() && isRawTextDocument()
+}
+
+function isRenderableJsonlPage(): boolean {
+  return isFileURL()
+    ? isJsonlPath()
+    : isJsonlPath() && isRawJsonlDocument()
+}
+
+function isRenderablePage(): boolean {
+  return isRenderableTextPage() || isRenderableJsonlPage()
 }
 
 function getPreferredSplashTheme(): SplashTheme {
@@ -106,7 +132,7 @@ const splash = createSplash()
     return
   }
 
-  if (!isRenderableTextPage()) {
+  if (!isRenderablePage()) {
     splash?.remove()
     return
   }

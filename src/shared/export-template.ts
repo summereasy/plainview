@@ -335,6 +335,14 @@ export function getExportCss(styleCss: string, fontSize: number): string {
   return `${cachedExportCss}\n${layout}`
 }
 
+/**
+ * 为 Session 视图导出拼装完整内联 CSS：
+ * 复用基础导出 CSS 缓存后再追加转换后的 JSONL Trace 样式，避免污染 cachedExportCss。
+ */
+export function getSessionExportCss(styleCss: string, jsonlStyleCss: string, fontSize: number): string {
+  return `${getExportCss(styleCss, fontSize)}\n${transformContentCss(jsonlStyleCss)}`
+}
+
 export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -344,7 +352,7 @@ export function escapeHtml(text: string): string {
 }
 
 export function sanitizeFilename(name: string): string {
-  const base = name.replace(/\.(md|mdx|mdc|mkd|markdown|txt)$/i, '')
+  const base = name.replace(/\.(md|mdx|mdc|mkd|markdown|txt|jsonl)$/i, '')
   const safe = base.replace(/[^\w\u4e00-\u9fff.-]+/g, '-').replace(/^-+|-+$/g, '')
   return safe || 'document'
 }

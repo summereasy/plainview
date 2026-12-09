@@ -1,7 +1,19 @@
 // Heavy renderer entry — loaded dynamically by the thin content script
 import throttle from 'lodash.throttle'
 import { storage } from '@/shared/storage'
-import { mdRender, mermaidBlocks } from './renderer'
+import {
+  createMarkdownRenderer,
+  highlightCode,
+  mdRender,
+  mermaidBlocks,
+  resetMermaidBlocks,
+} from './renderer'
+import {
+  mountSessionView,
+  parseJsonlSession,
+  type Session,
+  type SessionViewController,
+} from './jsonl'
 import { FONT_SIZE_MAP, LIGHT_THEMES, DARK_THEMES, PHONE_WIDTHS, getDefaultData } from '@/shared/types'
 import type { FontSize, StorageData, ColorMode, LightTheme, DarkTheme, ContentWidthMode, DisplayMode } from '@/shared/types'
 import { getEventBus } from './plugins/event'
@@ -19,6 +31,7 @@ import {
 import { readLocalDirectoryHtml, readLocalText } from './local-file'
 import katexCss from 'katex/dist/katex.min.css?raw'
 import './style.css'
+import './jsonl/styles.css'
 
 const PREFIX = 'md-reader__'
 
@@ -75,7 +88,7 @@ import {
   Code2, PanelLeft, ArrowUp, Sun, Moon, Monitor, Smartphone,
   AlignCenter, AlignLeft, Settings, Search, Download,
 } from 'lucide'
-import { exportMarkdownHtml } from './export-html'
+import { exportMarkdownHtml, exportSessionHtml } from './export-html'
 
 function iconSvg(iconDef: unknown): string {
   const attrs = `viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`
@@ -331,6 +344,10 @@ function clampFontSizeForDisplayMode(fontSize: FontSize | undefined, mode: Displ
   return FONT_SIZE_ORDER[current]
 }
 
+function isJsonlFileURL(url: string): boolean {
+  return /\.jsonl(?:[?#].*)?$/i.test(url)
+}
+
 function getFileTreeRootURL(data: StorageData): string | null {
   const fallbackRoot = getParentDirectoryURL(window.location.href)
   if (!fallbackRoot) return null
@@ -409,14 +426,47 @@ export default function initContentScript(): void {
 // Also expose via global for dynamic import without export issues
 ;(window as any).__mdReaderInit = initContentScript
 
+function registerReloadOnlyListener(): void {
+  chrome.runtime.onMessage.addListener((msg: { action?: string }) => {
+    if (msg?.action === 'reload') {
+      window.location.reload()
+    }
+  })
+}
+
 async function init(): Promise<void> {
   const rawData = await storage.get()
   const data = getDefaultData(rawData)
-  console.log('[md-reader] init — data:', JSON.stringify({ enable: data.enable, colorMode: data.colorMode, plugins: data.mdPlugins?.length }))
+  console.log('[md-reader] init — data:', JSON.stringify({ enable: data.enable, enableJsonlViewer: data.enableJsonlViewer, colorMode: data.colorMode, plugins: data.mdPlugins?.length }))
   updateSplashTheme(data)
   if (!data.enable) {
+    registerReloadOnlyListener()
     removeSplash()
     return
+  }
+
+  const fileTreeRootURL = getFileTreeRootURL(data)
+  const queryFileURL = getQueryFileURL(fileTreeRootURL)
+  const rawPre = BODY.querySelector('pre')
+  const mdRaw = rawPre?.textContent || ''
+  let currentFileURL = queryFileURL || normalizeFileURL(window.location.href)
+  let currentRaw = mdRaw
+  let initialSession: Session | null = null
+
+  // For direct .jsonl page loads, sniff Harness before taking over the page DOM.
+  // If disabled or unrecognized, exit cleanly and leave native browser <pre> untouched.
+  if (!queryFileURL && isJsonlFileURL(currentFileURL)) {
+    if (data.enableJsonlViewer === false) {
+      registerReloadOnlyListener()
+      removeSplash()
+      return
+    }
+    initialSession = parseJsonlSession(mdRaw, { filename: getFileName(currentFileURL) })
+    if (!initialSession) {
+      registerReloadOnlyListener()
+      removeSplash()
+      return
+    }
   }
 
   injectKatexStyle()
@@ -433,22 +483,13 @@ async function init(): Promise<void> {
   }
   BODY.classList.toggle(CN.SIDE_COLLAPSED, !!data.hiddenSide)
 
-  const fileTreeRootURL = getFileTreeRootURL(data)
-  const queryFileURL = getQueryFileURL(fileTreeRootURL)
-  const rawPre = BODY.querySelector('pre')
-  const mdRaw = rawPre?.textContent || ''
-  let currentFileURL = queryFileURL || normalizeFileURL(window.location.href)
-  let currentRaw = mdRaw
-  console.log('[md-reader] rawPre:', !!rawPre, 'mdRaw length:', mdRaw.length)
+  let currentSession: Session | null = initialSession
+  let sessionController: SessionViewController | null = null
+  console.log('[md-reader] rawPre:', !!rawPre, 'mdRaw length:', mdRaw.length, 'session:', currentSession?.meta.harness ?? 'none')
 
   // Content area
   const mdContent = document.createElement('article')
   mdContent.className = `${CN.CONTENT} ${data.centered ? CN.CENTERED : ''}`
-  mdContent.innerHTML = mdRender(mdRaw, {
-    theme: resolveTheme(data),
-    plugins: data.mdPlugins,
-  })
-  void queueMermaidRender(mdContent, resolveTheme(data))
 
   const rawContent = document.createElement('pre')
   rawContent.className = CN.RAW_CONTENT
@@ -640,12 +681,25 @@ async function init(): Promise<void> {
   exportBtn.addEventListener('click', async () => {
     exportBtn.disabled = true
     try {
-      await queueMermaidRender(mdContent, resolveTheme(data))
-      await exportMarkdownHtml({
-        content: mdContent,
-        data,
-        filename: getFileName(currentFileURL) || 'document.md',
-      })
+      if (currentSession && sessionController) {
+        const sessionState = sessionController.getState()
+        await exportSessionHtml({
+          session: sessionController.getSession(),
+          data,
+          filename: getFileName(currentFileURL) || 'session.jsonl',
+          showThinking: sessionState.showThinking,
+          showTools: sessionState.showTools,
+          baseUrl: currentFileURL,
+        })
+      } else {
+        await queueMermaidRender(mdContent, resolveTheme(data))
+        await exportMarkdownHtml({
+          content: mdContent,
+          data,
+          filename: getFileName(currentFileURL) || 'document.md',
+          baseUrl: currentFileURL,
+        })
+      }
     } finally {
       exportBtn.disabled = false
     }
@@ -689,21 +743,22 @@ async function init(): Promise<void> {
   let sideLis: HTMLElement[] = []
   let targetIdx: number | null = null
   let reloading = false
+  if (!queryFileURL) {
+    renderCurrentDocument(currentRaw, currentFileURL, { preParsedSession: initialSession })
+  }
   renderSide()
 
   sideScroll.addEventListener('mouseenter', () => { sideHover = true })
   sideScroll.addEventListener('mouseleave', () => { sideHover = false })
 
-  document.addEventListener('scroll', throttle(() => {
+  function syncActiveTocItem(force = false): void {
     const scrollTop = document.documentElement.scrollTop
-    topBtn.style.display = scrollTop >= 640 ? '' : 'none'
-
     for (let i = 0; i < headEls.length; i++) {
       let sectionTop = -20
       const next = headEls[i + 1]
       if (next) sectionTop += next.offsetTop
       const hit = sectionTop <= 0 || sectionTop > scrollTop
-      if (hit && (targetIdx !== i || reloading)) {
+      if (hit && (targetIdx !== i || reloading || force)) {
         if (targetIdx !== null && sideLis[targetIdx]) {
           sideLis[targetIdx].classList.remove(CN.SIDE_ACTIVE)
         }
@@ -711,11 +766,17 @@ async function init(): Promise<void> {
         targetIdx = i
         if (target) {
           target.classList.add(CN.SIDE_ACTIVE)
-          if (!sideHover) target.scrollIntoView?.({ block: 'nearest' })
+          if (!sideHover && !force) target.scrollIntoView?.({ block: 'nearest' })
         }
       }
       if (hit) break
     }
+  }
+
+  document.addEventListener('scroll', throttle(() => {
+    const scrollTop = document.documentElement.scrollTop
+    topBtn.style.display = scrollTop >= 640 ? '' : 'none'
+    syncActiveTocItem()
   }, 100))
 
   document.addEventListener('keydown', (event) => {
@@ -732,11 +793,11 @@ async function init(): Promise<void> {
   }, true)
 
   // Dark mode media query
-  darkMQL.addEventListener('change', (e) => {
+  darkMQL.addEventListener('change', () => {
     if (data.colorMode === 'auto') {
       setTheme(data)
       updateSplashTheme(data)
-      renderMarkdown(currentRaw)
+      renderCurrentDocument(currentRaw, currentFileURL, { preserveSessionState: true })
       renderToc()
       updateOptionsMenuState()
     }
@@ -752,18 +813,43 @@ async function init(): Promise<void> {
   if (data.refresh) {
     const poll = async () => {
       const res = await readLocalText(currentFileURL, 'fetch')
+      if (!data.refresh) return
       if (res !== undefined) {
         if (currentRaw === undefined || currentRaw === null) {
           if (res) window.location.reload()
         } else if (currentRaw !== res) {
-          currentRaw = res
-          renderMarkdown(res)
-          renderRaw(res)
-          renderToc()
-          if (rawPre) rawPre.textContent = res
+          const prevScrollX = window.scrollX
+          const prevScrollY = window.scrollY
+
+          if (currentSession && sessionController && isJsonlFileURL(currentFileURL)) {
+            const prevState = sessionController.getState()
+            const branchId = prevState.followingDefaultBranch ? undefined : prevState.branchId
+            const parsed = parseJsonlSession(res, {
+              filename: getFileName(currentFileURL),
+              branchId,
+            })
+            if (parsed) {
+              currentRaw = res
+              currentSession = parsed
+              sessionController.update(parsed)
+              renderRaw(res)
+              renderToc()
+              if (rawPre) rawPre.textContent = res
+              window.scrollTo({ left: prevScrollX, top: prevScrollY })
+            }
+          } else {
+            currentRaw = res
+            renderCurrentDocument(res, currentFileURL, { preserveSessionState: true })
+            renderRaw(res)
+            renderToc()
+            if (rawPre) rawPre.textContent = res
+            if (currentSession) window.scrollTo({ left: prevScrollX, top: prevScrollY })
+          }
         }
       }
-      setTimeout(poll, 500)
+      if (data.refresh) {
+        pollTimer = window.setTimeout(poll, 500)
+      }
     }
     void poll()
   }
@@ -778,7 +864,7 @@ async function init(): Promise<void> {
 
     switch (action) {
       case 'reload': window.location.reload(); break
-      case 'updateMdPlugins': reloading = true; renderMarkdown(currentRaw); renderToc(); reloading = false; break
+      case 'updateMdPlugins': reloading = true; renderCurrentDocument(currentRaw, currentFileURL, { preserveSessionState: true }); renderToc(); reloading = false; break
       case 'updatePageTheme':
       case 'updateColorMode':
       case 'updateLightTheme':
@@ -787,7 +873,7 @@ async function init(): Promise<void> {
         setTheme(data)
         const next = resolveTheme(data)
         if (data.mdPlugins?.includes('Mermaid') && prev !== next) {
-          renderMarkdown(currentRaw)
+          renderCurrentDocument(currentRaw, currentFileURL, { preserveSessionState: true })
           renderToc()
         }
         updateOptionsMenuState()
@@ -796,7 +882,7 @@ async function init(): Promise<void> {
       }
       case 'updateFileTreeOptions': if (fileTreeRootURL) renderFileTree(fileTreeRootURL); updateOptionsMenuState(); break
       case 'updateClickableTodoList': updateOptionsMenuState(); applyClickableTodoClass(); break
-      case 'updateCodeTheme': renderMarkdown(currentRaw); renderToc(); break
+      case 'updateCodeTheme': renderCurrentDocument(currentRaw, currentFileURL, { preserveSessionState: true }); renderToc(); break
       case 'updateFontSize':
         setContentFontSize(value as FontSize)
         updateOptionsMenuState()
@@ -837,12 +923,131 @@ async function init(): Promise<void> {
   }
   removeSplash()
 
-  function renderMarkdown(raw: string): void {
+  function renderCurrentDocument(
+    raw: string,
+    fileUrl: string,
+    opts?: { preserveSessionState?: boolean; preParsedSession?: Session | null },
+  ): void {
+    const prevState = opts?.preserveSessionState ? sessionController?.getState() : undefined
+    sessionController?.destroy()
+    sessionController = null
+
+    if (isJsonlFileURL(fileUrl)) {
+      if (data.enableJsonlViewer !== false) {
+        const parsed =
+          opts?.preParsedSession !== undefined
+            ? opts.preParsedSession
+            : parseJsonlSession(raw, {
+                filename: getFileName(fileUrl),
+                branchId: prevState?.followingDefaultBranch ? undefined : prevState?.branchId,
+              })
+
+        if (parsed) {
+          currentSession = parsed
+          if (!opts?.preserveSessionState) {
+            rawContent.hidden = true
+            mdContent.hidden = false
+            rawBtn.setAttribute('aria-pressed', 'false')
+          }
+          resetMermaidBlocks()
+          const sessionMdRender = createMarkdownRenderer({
+            config: { html: false },
+            plugins: data.mdPlugins,
+            theme: resolveTheme(data),
+          })
+          sessionController = mountSessionView({
+            container: mdContent,
+            session: parsed,
+            initialState: prevState,
+            renderMarkdown: sessionMdRender,
+            highlightCode,
+            onBeforeRender: () => {
+              resetMermaidBlocks()
+            },
+            onReparseBranch: (branchId) =>
+              parseJsonlSession(currentRaw, {
+                filename: getFileName(currentFileURL),
+                branchId,
+              }),
+            onOpenSiblingFile: openSiblingFile,
+            onTurnsRendered: () => {
+              refreshSessionHeadEls()
+              void queueMermaidRender(mdContent, resolveTheme(data))
+            },
+            onAfterRender: () => {
+              currentSession = sessionController?.getSession() ?? currentSession
+              renderToc()
+              void queueMermaidRender(mdContent, resolveTheme(data))
+            },
+          })
+          void queueMermaidRender(mdContent, resolveTheme(data))
+          return
+        }
+      }
+
+      // Sidebar switch to unrecognized .jsonl or when JSONL viewer is disabled: show raw cleanly
+      currentSession = null
+      mdContent.innerHTML = ''
+      rawContent.textContent = raw
+      rawContent.hidden = false
+      mdContent.hidden = true
+      rawBtn.setAttribute('aria-pressed', 'true')
+      showToast(
+        data.enableJsonlViewer === false
+          ? 'JSONL Session Viewer is disabled — displaying raw file'
+          : 'Unrecognized JSONL format — displaying raw file',
+        'info',
+      )
+      return
+    }
+
+    currentSession = null
+    if (!opts?.preserveSessionState) {
+      rawContent.hidden = true
+      mdContent.hidden = false
+      rawBtn.setAttribute('aria-pressed', 'false')
+    }
     mdContent.innerHTML = mdRender(raw, {
       theme: resolveTheme(data),
       plugins: data.mdPlugins,
     })
     void queueMermaidRender(mdContent, resolveTheme(data))
+  }
+
+  async function openSiblingFile(filename: string): Promise<void> {
+    let siblingUrl: string
+    try {
+      siblingUrl = new URL(filename, currentFileURL).href
+    } catch {
+      showToast(`Invalid sibling file: ${filename}`, 'error')
+      return
+    }
+    const raw = await readLocalText(siblingUrl, 'readFile', { skipSwFallback: true })
+    if (raw === undefined) {
+      showToast(`File not found: ${filename}`, 'error')
+      return
+    }
+    const normalizedSiblingUrl = normalizeFileURL(siblingUrl)
+    if (isJsonlFileURL(normalizedSiblingUrl)) {
+      const parsed = parseJsonlSession(raw, { filename: getFileName(normalizedSiblingUrl) })
+      if (!parsed) {
+        showToast(`Unable to load session from ${filename}`, 'error')
+        return
+      }
+      currentFileURL = normalizedSiblingUrl
+      currentRaw = raw
+      renderCurrentDocument(raw, currentFileURL, { preParsedSession: parsed })
+    } else {
+      currentFileURL = normalizedSiblingUrl
+      currentRaw = raw
+      renderCurrentDocument(raw, currentFileURL)
+    }
+    renderRaw(raw)
+    renderToc()
+    updateFileTreeActive(currentFileURL)
+    if (rawPre) rawPre.textContent = raw
+    updateLocationForCurrentFile(siblingUrl)
+    window.scrollTo({ top: 0 })
   }
 
   // --- Checkbox toggle logic (DOM-direct, no re-render) ---
@@ -858,19 +1063,10 @@ async function init(): Promise<void> {
     deleted: '[-]',
     important: '[!]',
   }
-  const MARKER_TO_STATE: Record<string, string> = {
-    '[ ]': 'unchecked',
-    '[x]': 'checked',
-    '[X]': 'checked',
-    '[-]': 'deleted',
-    '[!]': 'important',
-  }
-
-  // Re-use the same SVG icons from custom-checkbox plugin
   const CBX_ICONS: Record<string, string> = CHECKBOX_ICONS
 
   function applyClickableTodoClass(): void {
-    mdContent.classList.toggle('mdr-clickable-todo', !!data.clickableTodoList)
+    mdContent.classList.toggle('mdr-clickable-todo', !!data.clickableTodoList && !currentSession)
   }
 
   async function syncTodoAuthState(): Promise<void> {
@@ -885,7 +1081,7 @@ async function init(): Promise<void> {
   }
 
   function handleCheckboxClick(cbxEl: HTMLElement): void {
-    if (!data.clickableTodoList) return
+    if (!data.clickableTodoList || currentSession) return
     const cur = cbxEl.getAttribute('data-mdr-cbx')
     if (!cur) return
     const next = NEXT_STATE[cur] || 'checked'
@@ -1113,8 +1309,70 @@ async function init(): Promise<void> {
     updateSideMode(sideMode)
   }
 
+  function refreshSessionHeadEls(): void {
+    sideLis.forEach((li) => li.classList.remove(CN.SIDE_ACTIVE))
+    headEls = Array.from(mdContent.querySelectorAll<HTMLElement>('.mdr-jsonl-turn[data-turn-index]'))
+    sideLis = Array.from(tocList.querySelectorAll<HTMLElement>('.md-reader__toc-item'))
+    sideLis.forEach((li) => li.classList.remove(CN.SIDE_ACTIVE))
+    targetIdx = null
+    syncActiveTocItem(true)
+  }
+
   function renderToc(): void {
     tocList.innerHTML = ''
+    if (currentSession) {
+      currentSession.turns.forEach((turn) => {
+        const li = document.createElement('li')
+        li.className = 'md-reader__toc-item md-reader__side-h2 md-reader__side-turn'
+        li.dataset.turnIndex = String(turn.index)
+
+        const row = document.createElement('div')
+        row.className = 'md-reader__toc-row'
+
+        const toggle = document.createElement('button')
+        toggle.type = 'button'
+        toggle.className = 'md-reader__toc-toggle'
+        toggle.disabled = true
+
+        const link = document.createElement('a')
+        link.href = `#${turn.id}`
+        link.title = `Turn ${turn.index}: ${turn.summary}`
+        const numSpan = document.createElement('span')
+        numSpan.className = 'mdr-toc-turn-num'
+        numSpan.textContent = `#${turn.index}`
+        link.append(numSpan, document.createTextNode(turn.summary))
+        link.addEventListener('click', (e) => {
+          e.preventDefault()
+          const target = sessionController?.ensureTurnRendered(turn.index)
+          refreshSessionHeadEls()
+          if (target) {
+            const idx = headEls.indexOf(target)
+            if (idx >= 0 && sideLis[idx]) {
+              if (targetIdx !== null && sideLis[targetIdx]) {
+                sideLis[targetIdx].classList.remove(CN.SIDE_ACTIVE)
+              }
+              targetIdx = idx
+              sideLis[idx].classList.add(CN.SIDE_ACTIVE)
+            }
+            target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }
+        })
+
+        row.append(toggle, link)
+        li.appendChild(row)
+        tocList.appendChild(li)
+      })
+      refreshSessionHeadEls()
+      const activeTocQuery = searchWrap
+        .querySelector<HTMLInputElement>('.md-reader__side-search-input')
+        ?.value.trim()
+        .toLowerCase()
+      if (sideMode === 'toc' && activeTocQuery) {
+        filterToc(activeTocQuery)
+      }
+      return
+    }
+
     buildTocTree(mdContent).forEach((item) => tocList.appendChild(item.li))
     headEls = Array.from(mdContent.querySelectorAll<HTMLElement>(HEADERS))
     sideLis = Array.from(tocList.querySelectorAll<HTMLElement>('.md-reader__toc-item'))
@@ -1397,7 +1655,8 @@ async function init(): Promise<void> {
 
     const link = document.createElement('a')
     link.href = entry.url
-    link.innerHTML = '<span class="md-reader__file-tree-spacer"></span><span class="md-reader__file-tree-icon">M</span><span class="md-reader__file-tree-name"></span>'
+    const fileIcon = isJsonlFileURL(entry.url) ? 'J' : 'M'
+    link.innerHTML = `<span class="md-reader__file-tree-spacer"></span><span class="md-reader__file-tree-icon">${fileIcon}</span><span class="md-reader__file-tree-name"></span>`
     link.querySelector('.md-reader__file-tree-name')!.textContent = entry.name
     if (normalizeFileURL(entry.url) === currentFileURL) item.classList.add('active')
     link.addEventListener('click', async (event) => {
@@ -1450,7 +1709,7 @@ async function init(): Promise<void> {
       const raw = await readMarkdownFile(url)
       currentFileURL = normalizeFileURL(url)
       currentRaw = raw
-      renderMarkdown(raw)
+      renderCurrentDocument(raw, currentFileURL)
       renderRaw(raw)
       renderToc()
       updateFileTreeActive(currentFileURL)

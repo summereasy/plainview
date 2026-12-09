@@ -19,6 +19,7 @@ The logo and some internal class names still come from the original project line
 ## Features
 
 - Preview `.md`, `.mdx`, `.mkd`, `.markdown`, and `.txt` files from `http://`, `https://`, and `file://` URLs.
+- View local or remote Agent Harness `.jsonl` session logs (**Pi**, **Codex**, **Agy / Antigravity**, **Claude Code**, and **HF STS-Format**) in a structured Trace view with auto-detection, Turn TOC navigation, Thinking/Tools filters, Pi branch switching, Agy `transcript_full.jsonl` one-click loading, in-place `</>` raw JSON inspection, lazy pagination, and filtered Export HTML (unknown `.jsonl` files stay untouched as native plain text, with a Popup toggle).
 - Render common Markdown extensions: emoji, superscript/subscript, task lists, tables, alerts, custom containers, KaTeX math, Mermaid diagrams, and more.
 - Use a resizable sidebar with Files and TOC views.
 - Browse local Markdown files from the same directory tree without reloading the extension UI.
@@ -35,7 +36,7 @@ The logo and some internal class names still come from the original project line
 
 ## Export HTML
 
-Use the download button in the page toolbar to export the current rendered Markdown as a self-contained `.html` file. The export includes your current theme settings, a light/dark toggle, and print styles tuned for readable blockquotes and body text.
+Use the download button in the page toolbar to export the current rendered Markdown (or filtered Agent Harness JSONL session, with native `<details>` cards and no raw JSON/protocol noise) as a self-contained `.html` file. The export includes your current theme settings, a light/dark toggle, and print styles tuned for readable blockquotes and body text.
 
 Limitations to keep in mind:
 
@@ -100,6 +101,7 @@ Then load `dist/` as an unpacked extension.
 pnpm install
 pnpm dev
 pnpm build
+bun test
 ```
 
 The extension is built with Vue 3, TypeScript, Vite, UnoCSS, TDesign Vue Next, `markdown-it`, Highlight.js, KaTeX, and Mermaid.

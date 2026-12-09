@@ -21,6 +21,7 @@
 ## 功能
 
 - 支持从 `http://`、`https://`、`file://` 预览 `.md`、`.mdx`、`.mkd`、`.markdown`、`.txt` 文件。
+- 支持本地与远程 Agent Harness `.jsonl` 会话日志的结构化 Trace 查看：自动识别 **Pi**、**Codex**（新版与旧版扁平）、**Agy / Antigravity**、**Claude Code** 和 **HF STS-Format**，提供侧边栏 Turn 导航、Thinking/Tools 筛选、Pi 分支切换、Agy `transcript_full.jsonl` 一键切换、卡片原位 `</>` 原始 JSON 查看、大文件懒渲染分段与过滤后 Export HTML（未知 `.jsonl` 保持原生纯文本，Popup 内提供总开关）。
 - 支持常见 Markdown 扩展: emoji、上标/下标、任务列表、表格、alert、custom containers、KaTeX 数学公式、Mermaid 图表等。
 - 提供可拖动宽度的侧边栏，支持 Files 和 TOC 两种视图。
 - 支持在同一个本地目录树内切换 Markdown 文件，不刷新整个扩展 UI。
@@ -37,7 +38,7 @@
 
 ## 导出 HTML
 
-点击页面工具栏的下载按钮, 可将当前 Markdown 渲染结果导出为独立的 `.html` 文件。导出文件会保留你当前的主题偏好, 并提供浅色/深色切换, 以及针对打印优化的样式(例如 blockquote 可读性)。
+点击页面工具栏的下载按钮, 可将当前 Markdown 或过滤后的 Agent Harness JSONL 会话视图(保留原生 `<details>` 折叠交互, 自动剔除原位原始 JSON 载荷与协议/系统噪音)导出为独立的 `.html` 文件。导出文件会保留你当前的主题偏好, 并提供浅色/深色切换, 以及针对打印优化的样式(例如 blockquote 可读性)。
 
 使用时请注意以下限制:
 
@@ -102,6 +103,7 @@ pnpm build
 pnpm install
 pnpm dev
 pnpm build
+bun test
 ```
 
 项目使用 Vue 3、TypeScript、Vite、UnoCSS、TDesign Vue Next、`markdown-it`、Highlight.js、KaTeX 和 Mermaid 构建。
