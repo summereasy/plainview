@@ -1,0 +1,14 @@
+{"timestamp":"2026-03-15T12:00:00.000Z","ordinal":0,"type":"session_meta","payload":{"id":"codex-resp-only-001","cwd":"/workspace/fallback-app","timestamp":"2026-03-15T12:00:00.000Z"}}
+{"timestamp":"2026-03-15T12:00:00.100Z","ordinal":1,"type":"turn_context","payload":{"turn_id":"t-1","model":"gpt-5.3-codex","cwd":"/workspace/fallback-app"}}
+{"timestamp":"2026-03-15T12:00:00.200Z","ordinal":2,"type":"response_item","payload":{"type":"additional_tools","id":"at-1","tools":[]}}
+{"timestamp":"2026-03-15T12:00:00.300Z","ordinal":3,"type":"response_item","payload":{"type":"message","id":"m-dev","role":"developer","content":[{"type":"input_text","text":"Developer wall"}]}}
+{"timestamp":"2026-03-15T12:00:00.400Z","ordinal":4,"type":"response_item","payload":{"type":"configuration_update","reasoning":{"effort":"high"}}}
+{"timestamp":"2026-03-15T12:00:01.000Z","ordinal":5,"type":"response_item","payload":{"type":"message","id":"m-u1","role":"user","content":[{"type":"input_text","text":"Check git status and search notes."}]}}
+{"timestamp":"2026-03-15T12:00:01.500Z","ordinal":6,"type":"response_item","payload":{"type":"reasoning","id":"r-1","summary":[],"content":null,"encrypted_content":"ENCRYPTED_BLOB_NO_SUMMARY_XYZ"}}
+{"timestamp":"2026-03-15T12:00:01.800Z","ordinal":7,"type":"response_item","payload":{"type":"reasoning","id":"r-2","summary":[{"type":"summary_text","text":"Running git status via custom exec tool."}],"content":null,"encrypted_content":"ENCRYPTED_BLOB_WITH_SUMMARY_ABC"}}
+{"timestamp":"2026-03-15T12:00:02.000Z","ordinal":8,"type":"response_item","payload":{"type":"custom_tool_call","id":"ct-1","call_id":"call-custom-1","name":"exec","input":"git status -s"}}
+{"timestamp":"2026-03-15T12:00:02.300Z","ordinal":9,"type":"response_item","payload":{"type":"custom_tool_call_output","id":"cto-1","call_id":"call-custom-1","output":[{"type":"input_text","text":" M src/app.ts\n"}]}}
+{"timestamp":"2026-03-15T12:00:02.500Z","ordinal":10,"type":"response_item","payload":{"type":"function_call","id":"fc-1","call_id":"call-fn-1","name":"spawn_agent","arguments":"{\"task\":\"check notes\"}"}}
+{"timestamp":"2026-03-15T12:00:03.000Z","ordinal":11,"type":"response_item","payload":{"type":"function_call_output","id":"fco-1","call_id":"call-fn-1","output":"{\"status\":\"done\",\"found\":2}"}}
+{"timestamp":"2026-03-15T12:00:03.500Z","ordinal":12,"type":"response_item","payload":{"type":"message","id":"m-a1","role":"assistant","content":[{"type":"output_text","text":"Working tree has 1 modified file and 2 notes found."}]}}
+{"timestamp":"2026-03-15T12:00:04.000Z","ordinal":13,"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":900,"cached_input_tokens":300,"output_tokens":120,"total_tokens":1020}}}}

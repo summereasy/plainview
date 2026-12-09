@@ -1,0 +1,13 @@
+{"id":"legacy-2025-001","timestamp":"2025-07-01T10:00:00.000Z","instructions":"Legacy system prompt wall that must not leak.","git":{"branch":"main","commit_hash":"abc1234"}}
+{"record_type":"state"}
+{"type":"message","role":"user","content":[{"type":"input_text","text":"Run tests and update plan."}]}
+{"type":"reasoning","id":"lr-1","summary":[],"content":null,"encrypted_content":"LEGACY_ENCRYPTED_BLOB_999"}
+{"type":"reasoning","id":"lr-2","summary":[{"type":"summary_text","text":"Checking project test runner first."}],"content":null,"encrypted_content":"LEGACY_ENCRYPTED_BLOB_888"}
+{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"npm test\"]}","call_id":"call-legacy-1"}
+{"type":"function_call_output","call_id":"call-legacy-1","output":"{\"output\":\"2 passed\\n\",\"metadata\":{\"exit_code\":0,\"duration_seconds\":0.42}}"}
+{"type":"function_call","name":"update_plan","arguments":"{\"plan\":[{\"step\":\"Run tests\",\"status\":\"completed\"}]}","call_id":"call-legacy-2"}
+{"type":"function_call_output","call_id":"call-legacy-2","output":"Plan updated"}
+{"type":"message","role":"assistant","content":[{"type":"output_text","text":"All 2 tests passed and the plan is updated."}]}
+{"record_type":"state"}
+{"type":"message","role":"user","content":[{"type":"input_text","text":"Thanks!"}]}
+{"type":"message","role":"assistant","content":[{"type":"output_text","text":"You're welcome!"}]}
