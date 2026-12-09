@@ -785,20 +785,43 @@ async function init(): Promise<void> {
   if (data.refresh) {
     const poll = async () => {
       const res = await readLocalText(currentFileURL, 'fetch')
+      if (!data.refresh) return
       if (res !== undefined) {
         if (currentRaw === undefined || currentRaw === null) {
           if (res) window.location.reload()
         } else if (currentRaw !== res) {
+          const prevScrollX = window.scrollX
           const prevScrollY = window.scrollY
-          currentRaw = res
-          renderCurrentDocument(res, currentFileURL, { preserveSessionState: true })
-          renderRaw(res)
-          renderToc()
-          if (rawPre) rawPre.textContent = res
-          if (currentSession) window.scrollTo({ top: prevScrollY })
+
+          if (currentSession && sessionController && isJsonlFileURL(currentFileURL)) {
+            const prevState = sessionController.getState()
+            const branchId = prevState.followingDefaultBranch ? undefined : prevState.branchId
+            const parsed = parseJsonlSession(res, {
+              filename: getFileName(currentFileURL),
+              branchId,
+            })
+            if (parsed) {
+              currentRaw = res
+              currentSession = parsed
+              sessionController.update(parsed, res)
+              renderRaw(res)
+              renderToc()
+              if (rawPre) rawPre.textContent = res
+              window.scrollTo({ left: prevScrollX, top: prevScrollY })
+            }
+          } else {
+            currentRaw = res
+            renderCurrentDocument(res, currentFileURL, { preserveSessionState: true })
+            renderRaw(res)
+            renderToc()
+            if (rawPre) rawPre.textContent = res
+            if (currentSession) window.scrollTo({ left: prevScrollX, top: prevScrollY })
+          }
         }
       }
-      pollTimer = window.setTimeout(poll, 500)
+      if (data.refresh) {
+        pollTimer = window.setTimeout(poll, 500)
+      }
     }
     void poll()
   }
@@ -888,7 +911,7 @@ async function init(): Promise<void> {
             ? opts.preParsedSession
             : parseJsonlSession(raw, {
                 filename: getFileName(fileUrl),
-                branchId: prevState?.branchId,
+                branchId: prevState?.followingDefaultBranch ? undefined : prevState?.branchId,
               })
 
         if (parsed) {
@@ -912,6 +935,9 @@ async function init(): Promise<void> {
             initialState: prevState,
             renderMarkdown: sessionMdRender,
             highlightCode,
+            onBeforeRender: () => {
+              resetMermaidBlocks()
+            },
             onReparseBranch: (branchId) =>
               parseJsonlSession(currentRaw, {
                 filename: getFileName(currentFileURL),
@@ -1273,7 +1299,17 @@ async function init(): Promise<void> {
           e.preventDefault()
           const target = sessionController?.ensureTurnRendered(turn.index)
           refreshSessionHeadEls()
-          target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          if (target) {
+            const idx = headEls.indexOf(target)
+            if (idx >= 0 && sideLis[idx]) {
+              if (targetIdx !== null && sideLis[targetIdx]) {
+                sideLis[targetIdx].classList.remove(CN.SIDE_ACTIVE)
+              }
+              targetIdx = idx
+              sideLis[idx].classList.add(CN.SIDE_ACTIVE)
+            }
+            target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }
         })
 
         row.append(toggle, link)
@@ -1281,6 +1317,13 @@ async function init(): Promise<void> {
         tocList.appendChild(li)
       })
       refreshSessionHeadEls()
+      const activeTocQuery = searchWrap
+        .querySelector<HTMLInputElement>('.md-reader__side-search-input')
+        ?.value.trim()
+        .toLowerCase()
+      if (sideMode === 'toc' && activeTocQuery) {
+        filterToc(activeTocQuery)
+      }
       return
     }
 

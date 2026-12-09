@@ -90,6 +90,12 @@
   color: var(--mdr-text);
 }
 
+.mdr-jsonl-meta-pill--branch {
+  background: var(--mdr-important-soft);
+  border-color: var(--mdr-important);
+  color: var(--mdr-text);
+}
+
 /* Toolbar */
 .mdr-jsonl-toolbar {
   display: flex;
@@ -137,6 +143,26 @@
 .mdr-jsonl-chip.is-active {
   background: var(--mdr-primary-soft);
   border-color: var(--mdr-primary);
+  color: var(--mdr-primary);
+}
+
+.mdr-jsonl-chip-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 4px;
+  padding: 0 5px;
+  min-width: 1.3em;
+  border-radius: 999px;
+  background: var(--mdr-muted-bg);
+  color: var(--mdr-text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+  font-weight: 600;
+}
+
+.mdr-jsonl-chip.is-active .mdr-jsonl-chip-count {
+  background: var(--mdr-bg);
   color: var(--mdr-primary);
 }
 

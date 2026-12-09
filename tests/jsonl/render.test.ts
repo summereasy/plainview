@@ -145,93 +145,345 @@ describe('renderSessionHtml — safety, modes, filters & pagination', () => {
     expect(html).toContain('Image unavailable')
   })
 
-  test('respects showThinking and showTools filters', () => {
-    const session = parseJsonlSession(readFixture('pi.jsonl'))!
-    const html = renderSessionHtml(session, {
+  test('respects showThinking and showTools filters, including Codex encrypted thinking & placeholders', () => {
+    const session: Session = {
+      meta: {
+        harness: 'codex',
+        harnessLabel: 'Codex',
+        turnCount: 1,
+        totalLines: 6,
+        filteredProtocolCount: 0,
+        skippedMalformedCount: 1,
+        skippedMalformedLines: [6],
+      },
+      rawLines: ['{}', '{}', '{}', '{}', '{}', '{"broken'],
+      turns: [
+        {
+          index: 1,
+          id: 'turn-1',
+          summary: 'Investigate build failure',
+          items: [
+            { kind: 'user', id: 'u-1', text: 'Investigate build failure', sourceLines: [1] },
+            { kind: 'thinking', id: 'th-1', text: 'Plaintext reasoning', sourceLines: [2] },
+            { kind: 'thinking', id: 'th-enc', text: '', encrypted: true, sourceLines: [3] },
+            {
+              kind: 'placeholder',
+              id: 'ph-enc',
+              reason: 'encrypted_thinking',
+              label: 'Encrypted reasoning omitted',
+              sourceLines: [4],
+            },
+            {
+              kind: 'tool',
+              id: 'tool-1',
+              toolName: 'bash',
+              summary: 'pnpm build',
+              argsText: 'pnpm build',
+              argsLang: 'bash',
+              outputText: 'OK',
+              outputBytes: 2,
+              sourceLines: [5],
+            },
+          ],
+        },
+      ],
+    }
+
+    // Both ON (default): shows normal thinking, encrypted thinking, encrypted_thinking placeholder, and tool + counts
+    const allOn = renderSessionHtml(session, {
+      mode: 'view',
+      showThinking: true,
+      showTools: true,
+      renderMarkdown: makeSafeMdRenderer(),
+      highlightCode,
+    })
+    expect(allOn).toContain('data-item-id="th-1"')
+    expect(allOn).toContain('data-item-id="th-enc"')
+    expect(allOn).toContain('data-item-id="ph-enc"')
+    expect(allOn).toContain('data-item-id="tool-1"')
+    expect(allOn).toContain('data-filter="thinking" aria-pressed="true"')
+    expect(allOn).toContain('data-filter="tools" aria-pressed="true"')
+    expect(allOn).toContain('class="mdr-jsonl-chip-count">3</span>')
+    expect(allOn).toContain('class="mdr-jsonl-chip-count">1</span>')
+    // Top lightweight malformed line notice includes line number
+    expect(allOn).toContain('Skipped 1 malformed line')
+    expect(allOn).toContain('L6')
+
+    // Thinking OFF, Tools ON: hides all thinking & encrypted_thinking placeholder, keeps tool
+    const noThinking = renderSessionHtml(session, {
       mode: 'view',
       showThinking: false,
+      showTools: true,
+      renderMarkdown: makeSafeMdRenderer(),
+      highlightCode,
+    })
+    expect(noThinking).not.toContain('data-item-id="th-1"')
+    expect(noThinking).not.toContain('data-item-id="th-enc"')
+    expect(noThinking).not.toContain('data-item-id="ph-enc"')
+    expect(noThinking).toContain('data-item-id="tool-1"')
+    expect(noThinking).toContain('data-filter="thinking" aria-pressed="false"')
+    expect(noThinking).toContain('data-filter="tools" aria-pressed="true"')
+
+    // Thinking ON, Tools OFF: keeps thinking & encrypted_thinking, hides tool
+    const noTools = renderSessionHtml(session, {
+      mode: 'view',
+      showThinking: true,
       showTools: false,
       renderMarkdown: makeSafeMdRenderer(),
       highlightCode,
     })
-
-    expect(html).not.toContain('data-item-kind="thinking"')
-    expect(html).not.toContain('data-item-kind="tool"')
-    expect(html).toContain('Inspect src/greet.ts and run tests.')
+    expect(noTools).toContain('data-item-id="th-1"')
+    expect(noTools).toContain('data-item-id="th-enc"')
+    expect(noTools).toContain('data-item-id="ph-enc"')
+    expect(noTools).not.toContain('data-item-id="tool-1"')
+    expect(noTools).toContain('data-filter="thinking" aria-pressed="true"')
+    expect(noTools).toContain('data-filter="tools" aria-pressed="false"')
   })
 
-  test('paginates sessions with >80 turns to 50 in view mode and renders all in export mode', () => {
-    const turns = Array.from({ length: 85 }, (_, i) => ({
-      index: i + 1,
-      id: `turn-${i + 1}`,
-      summary: `Question ${i + 1}`,
-      items: [
-        {
-          kind: 'user' as const,
-          id: `u-${i + 1}`,
-          text: `Question ${i + 1}`,
-          sourceLines: [i + 1],
-        },
-      ],
-    }))
-    const session: Session = {
-      meta: {
-        harness: 'pi',
-        harnessLabel: 'Pi',
-        turnCount: 85,
-        totalLines: 85,
-        filteredProtocolCount: 0,
-        skippedMalformedCount: 0,
-      },
-      turns,
-      rawLines: turns.map(() => '{}'),
-    }
-
-    const viewHtml = renderSessionHtml(session, {
+  test('renders Pi branch selector only when multiple branches exist and marks active or linear all option', () => {
+    // Single-branch session: no branch selector
+    const single = parseJsonlSession(readFixture('pi.jsonl'))!
+    const singleHtml = renderSessionHtml(single, {
       mode: 'view',
       renderMarkdown: makeSafeMdRenderer(),
     })
-    expect(viewHtml).toContain('data-turn-index="50"')
-    expect(viewHtml).not.toContain('data-turn-index="51"')
-    expect(viewHtml).toContain('data-action="load-more"')
-    expect(viewHtml).toContain('Showing 50 of 85 turns')
+    expect(singleHtml).not.toContain('data-action="select-branch"')
 
-    const exportHtml = renderSessionHtml(session, {
+    // Multi-branch Pi session: default branch selected + linear all option
+    const branchedRaw = readFixture('pi-branched.jsonl')
+    const defaultBranch = parseJsonlSession(branchedRaw)!
+    const defaultHtml = renderSessionHtml(defaultBranch, {
+      mode: 'view',
+      renderMarkdown: makeSafeMdRenderer(),
+    })
+    expect(defaultHtml).toContain('data-action="select-branch"')
+    expect(defaultHtml).toContain('<option value="b5b" selected>')
+    expect(defaultHtml).toContain('<option value="b4a">')
+    expect(defaultHtml).toContain('<option value="all">All entries (linear)</option>')
+    expect(defaultHtml).toContain('<strong>Branches</strong> 2')
+
+    // Linear 'all' projection marks value="all" selected
+    const linearSession = parseJsonlSession(branchedRaw, { branchId: 'all' })!
+    const linearHtml = renderSessionHtml(linearSession, {
+      mode: 'view',
+      renderMarkdown: makeSafeMdRenderer(),
+    })
+    expect(linearHtml).toContain('<option value="all" selected>All entries (linear)</option>')
+    expect(linearHtml).toContain('Try approach A with cookies')
+    expect(linearHtml).toContain('Try approach B with JWT')
+
+    // Fallback when activeBranchId is omitted on a multi-branch session: default branch is selected
+    const noActiveBranch: Session = {
+      ...defaultBranch,
+      meta: { ...defaultBranch.meta, activeBranchId: undefined },
+    }
+    const fallbackHtml = renderSessionHtml(noActiveBranch, {
+      mode: 'view',
+      renderMarkdown: makeSafeMdRenderer(),
+    })
+    expect(fallbackHtml).toContain('<option value="b5b" selected>')
+
+    // Export mode strips interactive branch selector
+    const exportHtml = renderSessionHtml(defaultBranch, {
       mode: 'export',
       renderMarkdown: makeSafeMdRenderer(),
     })
-    expect(exportHtml).toContain('data-turn-index="85"')
-    expect(exportHtml).not.toContain('data-action="load-more"')
+    expect(exportHtml).not.toContain('data-action="select-branch"')
   })
 
-  test('truncates oversized tool output over threshold in detail view and allows fullOutput override', () => {
-    const bigOutput = 'A'.repeat(60 * 1024)
-    const toolItem: ToolTraceItem = {
-      kind: 'tool',
-      id: 'tool-big',
-      toolName: 'read',
-      summary: 'big.txt',
-      outputText: bigOutput,
-      outputBytes: bigOutput.length,
-      sourceLines: [1],
+  test('paginates strictly above 80 turns (80 = all, 81 = first 50 + load-more/load-all), supports explicit maxTurns, and renders all in export mode', () => {
+    const makeSessionWithTurns = (count: number): Session => {
+      const turns = Array.from({ length: count }, (_, i) => ({
+        index: i + 1,
+        id: `turn-${i + 1}`,
+        summary: `Question ${i + 1}`,
+        items: [
+          {
+            kind: 'user' as const,
+            id: `u-${i + 1}`,
+            text: `Question ${i + 1}`,
+            sourceLines: [i + 1],
+          },
+        ],
+      }))
+      return {
+        meta: {
+          harness: 'pi',
+          harnessLabel: 'Pi',
+          turnCount: count,
+          totalLines: count,
+          filteredProtocolCount: 0,
+          skippedMalformedCount: 0,
+        },
+        turns,
+        rawLines: turns.map(() => '{}'),
+      }
     }
 
-    const truncatedHtml = renderItemDetailHtml(toolItem, {
+    // Boundary 80 turns: NO pagination triggered
+    const session80 = makeSessionWithTurns(80)
+    const html80 = renderSessionHtml(session80, {
       mode: 'view',
-      expandThresholdBytes: 50 * 1024,
-      highlightCode,
+      renderMarkdown: makeSafeMdRenderer(),
     })
-    expect(truncatedHtml).toContain('mdr-jsonl-expand-output')
-    expect(truncatedHtml.length).toBeLessThan(bigOutput.length)
+    expect(html80).toContain('data-turn-index="1"')
+    expect(html80).toContain('data-turn-index="80"')
+    expect(html80).not.toContain('data-action="load-more"')
+    expect(html80).not.toContain('data-action="load-all"')
 
-    const fullHtml = renderItemDetailHtml(toolItem, {
+    // Boundary 81 turns: first 50 rendered + load-more (+31) + load-all (81)
+    const session81 = makeSessionWithTurns(81)
+    const html81 = renderSessionHtml(session81, {
       mode: 'view',
-      expandThresholdBytes: 50 * 1024,
-      fullOutput: true,
+      renderMarkdown: makeSafeMdRenderer(),
+    })
+    expect(html81).toContain('data-turn-index="50"')
+    expect(html81).not.toContain('data-turn-index="51"')
+    expect(html81).toContain('Showing 50 of 81 turns')
+    expect(html81).toContain('data-action="load-more">Load more (+31)</button>')
+    expect(html81).toContain('data-action="load-all">Load all (81)</button>')
+
+    // Explicit maxTurns expansion (e.g. after clicking load-more on 120 turns)
+    const session120 = makeSessionWithTurns(120)
+    const html100of120 = renderSessionHtml(session120, {
+      mode: 'view',
+      maxTurns: 100,
+      renderMarkdown: makeSafeMdRenderer(),
+    })
+    expect(html100of120).toContain('data-turn-index="100"')
+    expect(html100of120).not.toContain('data-turn-index="101"')
+    expect(html100of120).toContain('Showing 100 of 120 turns')
+    expect(html100of120).toContain('Load more (+20)')
+    expect(html100of120).toContain('Load all (120)')
+
+    const htmlAll120 = renderSessionHtml(session120, {
+      mode: 'view',
+      maxTurns: 120,
+      renderMarkdown: makeSafeMdRenderer(),
+    })
+    expect(htmlAll120).toContain('data-turn-index="120"')
+    expect(htmlAll120).not.toContain('data-action="load-more"')
+
+    // Export mode renders all turns with no pagination controls
+    const exportHtml = renderSessionHtml(session81, {
+      mode: 'export',
+      renderMarkdown: makeSafeMdRenderer(),
+    })
+    expect(exportHtml).toContain('data-turn-index="81"')
+    expect(exportHtml).not.toContain('data-action="load-more"')
+    expect(exportHtml).not.toContain('data-action="load-all"')
+  })
+
+  test('skips inner detail DOM and syntax highlighting for lazy cards until rendered on demand', () => {
+    const session = parseJsonlSession(readFixture('pi.jsonl'))!
+    let highlightCalls = 0
+    const spyHighlight = (code: string, lang?: string) => {
+      highlightCalls++
+      return highlightCode(code, lang)
+    }
+
+    const lazyHtml = renderSessionHtml(session, {
+      mode: 'view',
+      lazyDetails: true,
+      renderMarkdown: makeSafeMdRenderer(),
+      highlightCode: spyHighlight,
+    })
+    expect(highlightCalls).toBe(0)
+    expect(lazyHtml).toContain('<div class="mdr-jsonl-card-body"></div>')
+    expect(lazyHtml).toContain('data-lazy="true"')
+
+    // On-demand detail rendering populates inner DOM and runs syntax highlighting
+    const toolItem = session.turns[0].items.find((i): i is ToolTraceItem => i.kind === 'tool')!
+    const detailHtml = renderItemDetailHtml(toolItem, {
+      mode: 'view',
+      highlightCode: spyHighlight,
+    })
+    expect(highlightCalls).toBeGreaterThan(0)
+    expect(detailHtml).toContain('src/greet.ts')
+    expect(detailHtml).toContain('export function greet')
+  })
+
+  test('truncates oversized tool output over 50 KB boundary (including UTF-8), preserves size badge, skips huge highlight, and allows fullOutput override', () => {
+    const exactLimit = 'A'.repeat(50 * 1024)
+    const exactItem: ToolTraceItem = {
+      kind: 'tool',
+      id: 'tool-exact',
+      toolName: 'read',
+      summary: 'exact.txt',
+      outputText: exactLimit,
+      outputBytes: exactLimit.length,
+      sourceLines: [1],
+    }
+    const exactHtml = renderItemDetailHtml(exactItem, {
+      mode: 'view',
       highlightCode,
     })
+    expect(exactHtml).not.toContain('data-truncated="true"')
+    expect(exactHtml).not.toContain('mdr-jsonl-expand-output')
+    expect(exactHtml).toContain(exactLimit)
+
+    // 1 byte over 50 KB triggers truncation + byte size badge + Show full button
+    const overLimit = 'B'.repeat(50 * 1024 + 1)
+    const overItem: ToolTraceItem = {
+      kind: 'tool',
+      id: 'tool-over',
+      toolName: 'read',
+      summary: 'over.txt',
+      argsText: 'X'.repeat(60 * 1024),
+      argsLang: 'json',
+      outputText: overLimit,
+      outputLang: 'json',
+      outputBytes: overLimit.length,
+      sourceLines: [2],
+    }
+    let hugeHighlightCalls = 0
+    const spyHighlight = (code: string, lang?: string) => {
+      hugeHighlightCalls++
+      return highlightCode(code, lang)
+    }
+    const truncatedHtml = renderItemDetailHtml(overItem, {
+      mode: 'view',
+      highlightCode: spyHighlight,
+    })
+    expect(truncatedHtml).toContain('data-truncated="true"')
+    expect(truncatedHtml).toContain('mdr-jsonl-expand-output')
+    expect(truncatedHtml).toContain('50.0 KB')
+    expect(truncatedHtml).toContain('data-item-id="tool-over"')
+    expect(hugeHighlightCalls).toBe(0)
+
+    // Full output override expands completely without truncation bar
+    const fullHtml = renderItemDetailHtml(overItem, {
+      mode: 'view',
+      fullOutput: true,
+      highlightCode: spyHighlight,
+    })
+    expect(fullHtml).not.toContain('data-truncated="true"')
     expect(fullHtml).not.toContain('mdr-jsonl-expand-output')
-    expect(fullHtml).toContain(bigOutput)
+    expect(fullHtml).toContain(overLimit)
+
+    // Multibyte UTF-8 text (20k CJK chars = 60,000 bytes > 51,200 bytes) truncates by UTF-8 byte length
+    const utf8Output = '汉'.repeat(20_000)
+    const utf8Item: ToolTraceItem = {
+      kind: 'tool',
+      id: 'tool-utf8',
+      toolName: 'read',
+      summary: 'zh.txt',
+      outputText: utf8Output,
+      sourceLines: [3],
+    }
+    const utf8Truncated = renderItemDetailHtml(utf8Item, {
+      mode: 'view',
+    })
+    expect(utf8Truncated).toContain('data-truncated="true"')
+    expect(utf8Truncated).toContain('58.6 KB')
+
+    const utf8Full = renderItemDetailHtml(utf8Item, {
+      mode: 'view',
+      fullOutput: true,
+    })
+    expect(utf8Full).not.toContain('data-truncated="true"')
+    expect(utf8Full).toContain('58.6 KB')
+    expect(utf8Full).toContain(utf8Output)
   })
 
   test('renders clear empty state when session has zero turns and preserves multiple mermaid blocks across items', () => {

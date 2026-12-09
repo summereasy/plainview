@@ -19,6 +19,7 @@ import {
   formatDuration,
   formatSourceLinesLabel,
   formatTokens,
+  getByteLength,
   truncateTextByBytes,
 } from './utils'
 
@@ -83,19 +84,21 @@ export function renderItemDetailHtml(item: TraceItem, options: RenderItemDetailO
     const sections: string[] = []
 
     if (item.argsText) {
+      const argsBytes = getByteLength(item.argsText)
+      const shouldHighlightArgs = Boolean(item.argsLang) && argsBytes <= threshold
       sections.push(
         `<div class="mdr-jsonl-tool-section"><div class="mdr-jsonl-tool-section-label">Input</div>${renderCodeBlock(
           item.argsText,
           item.argsLang,
           options.mode,
-          options.highlightCode,
+          shouldHighlightArgs ? options.highlightCode : undefined,
         )}</div>`,
       )
     }
 
     if (item.outputText !== undefined && item.outputText !== '') {
       const check = options.fullOutput
-        ? { preview: item.outputText, truncated: false, totalBytes: item.outputBytes ?? item.outputText.length }
+        ? { preview: item.outputText, truncated: false, totalBytes: item.outputBytes ?? getByteLength(item.outputText) }
         : truncateTextByBytes(item.outputText, threshold)
 
       // Skip expensive syntax highlighting for huge or plain tool output; highlight short structured output
@@ -110,9 +113,9 @@ export function renderItemDetailHtml(item: TraceItem, options: RenderItemDetailO
       const sizeTag = check.totalBytes ? ` <span class="mdr-jsonl-dim">(${escapeHtml(formatBytes(check.totalBytes))})</span>` : ''
       const expandBar =
         check.truncated && options.mode === 'view'
-          ? `<div class="mdr-jsonl-truncate-bar"><span>Output truncated at ${escapeHtml(formatBytes(threshold))} (total ${escapeHtml(formatBytes(check.totalBytes))})</span><button type="button" class="mdr-jsonl-expand-output" data-item-id="${escapeHtml(item.id)}">Show full output</button></div>`
+          ? `<div class="mdr-jsonl-truncate-bar" data-truncated="true"><span>Output truncated at ${escapeHtml(formatBytes(threshold))} (total ${escapeHtml(formatBytes(check.totalBytes))})</span><button type="button" class="mdr-jsonl-expand-output" data-item-id="${escapeHtml(item.id)}">Show full content</button></div>`
           : check.truncated
-            ? `<div class="mdr-jsonl-truncate-bar"><span>Output truncated at ${escapeHtml(formatBytes(threshold))} (total ${escapeHtml(formatBytes(check.totalBytes))})</span></div>`
+            ? `<div class="mdr-jsonl-truncate-bar" data-truncated="true"><span>Output truncated at ${escapeHtml(formatBytes(threshold))} (total ${escapeHtml(formatBytes(check.totalBytes))})</span></div>`
             : ''
 
       sections.push(
@@ -167,6 +170,9 @@ function renderHeader(session: Session, options: RenderSessionOptions): string {
     pills.push(`<span class="mdr-jsonl-meta-pill mdr-jsonl-meta-pill--mono" title="Working directory">${escapeHtml(meta.cwd)}</span>`)
   }
   pills.push(`<span class="mdr-jsonl-meta-pill"><strong>Turns</strong> ${meta.turnCount}</span>`)
+  if (meta.branches && meta.branches.length > 1) {
+    pills.push(`<span class="mdr-jsonl-meta-pill mdr-jsonl-meta-pill--branch"><strong>Branches</strong> ${meta.branches.length}</span>`)
+  }
 
   const tokText = formatTokens(meta.tokens)
   if (tokText) {
@@ -189,8 +195,14 @@ function renderHeader(session: Session, options: RenderSessionOptions): string {
   }
 
   if (meta.skippedMalformedCount > 0) {
+    const linesLabel = meta.skippedMalformedLines?.length
+      ? formatSourceLinesLabel(meta.skippedMalformedLines)
+      : ''
+    const inlineLines =
+      linesLabel && (meta.skippedMalformedLines?.length ?? 0) <= 3 ? ` (${escapeHtml(linesLabel)})` : ''
+    const titleAttr = linesLabel ? ` title="Malformed JSON lines: ${escapeHtml(linesLabel)}"` : ''
     pills.push(
-      `<span class="mdr-jsonl-meta-pill mdr-jsonl-meta-pill--warn">Skipped ${meta.skippedMalformedCount} malformed line${meta.skippedMalformedCount === 1 ? '' : 's'}</span>`,
+      `<span class="mdr-jsonl-meta-pill mdr-jsonl-meta-pill--warn" data-malformed-count="${meta.skippedMalformedCount}"${titleAttr}>Skipped ${meta.skippedMalformedCount} malformed line${meta.skippedMalformedCount === 1 ? '' : 's'}${inlineLines}</span>`,
     )
   }
 
@@ -210,15 +222,34 @@ function renderHeader(session: Session, options: RenderSessionOptions): string {
 </header>`
 }
 
+function countFilterableItems(session: Session): { thinking: number; tools: number } {
+  let thinking = 0
+  let tools = 0
+  for (const turn of session.turns) {
+    for (const item of turn.items) {
+      if (item.kind === 'thinking' || (item.kind === 'placeholder' && item.reason === 'encrypted_thinking')) {
+        thinking++
+      } else if (item.kind === 'tool') {
+        tools++
+      }
+    }
+  }
+  return { thinking, tools }
+}
+
 function renderToolbar(session: Session, options: RenderSessionOptions): string {
   if (options.mode === 'export') return ''
   const showThinking = options.showThinking !== false
   const showTools = options.showTools !== false
+  const counts = countFilterableItems(session)
+  const thinkingBadge = counts.thinking > 0 ? ` <span class="mdr-jsonl-chip-count">${counts.thinking}</span>` : ''
+  const toolsBadge = counts.tools > 0 ? ` <span class="mdr-jsonl-chip-count">${counts.tools}</span>` : ''
   const branches = session.meta.branches
 
   let branchControl = ''
   if (branches && branches.length > 1) {
-    const active = session.meta.activeBranchId
+    const active =
+      session.meta.activeBranchId ?? branches.find((b) => b.isDefault)?.id ?? branches[0]?.id
     const branchOptions = branches
       .map(
         (b) =>
@@ -231,8 +262,8 @@ function renderToolbar(session: Session, options: RenderSessionOptions): string 
 
   return `<div class="mdr-jsonl-toolbar">
   <div class="mdr-jsonl-toolbar-group">
-    <button type="button" class="mdr-jsonl-chip${showThinking ? ' is-active' : ''}" data-filter="thinking" aria-pressed="${showThinking}">Thinking</button>
-    <button type="button" class="mdr-jsonl-chip${showTools ? ' is-active' : ''}" data-filter="tools" aria-pressed="${showTools}">Tools</button>
+    <button type="button" class="mdr-jsonl-chip${showThinking ? ' is-active' : ''}" data-filter="thinking" aria-pressed="${showThinking}">Thinking${thinkingBadge}</button>
+    <button type="button" class="mdr-jsonl-chip${showTools ? ' is-active' : ''}" data-filter="tools" aria-pressed="${showTools}">Tools${toolsBadge}</button>
   </div>
   <div class="mdr-jsonl-toolbar-group">
     <button type="button" class="mdr-jsonl-chip" data-action="expand-all">Expand all</button>
@@ -427,9 +458,25 @@ function renderTurn(turn: Turn, options: RenderSessionOptions, lazy: boolean): s
 </section>`
 }
 
+export function renderTurnsHtml(turns: Turn[], options: RenderSessionOptions): string {
+  const lazy = options.lazyDetails ?? options.mode === 'view'
+  return turns.map((t) => renderTurn(t, options, lazy)).join('')
+}
+
+export function renderPaginationHtml(renderedCount: number, totalCount: number, mode: 'view' | 'export'): string {
+  const remaining = totalCount - renderedCount
+  if (mode !== 'view' || remaining <= 0) return ''
+  return `<div class="mdr-jsonl-pagination">
+  <span class="mdr-jsonl-pagination-info">Showing ${renderedCount} of ${totalCount} turns</span>
+  <div class="mdr-jsonl-pagination-actions">
+    <button type="button" class="mdr-jsonl-action-btn" data-action="load-more">Load more (+${Math.min(DEFAULT_PAGE_SIZE, remaining)})</button>
+    <button type="button" class="mdr-jsonl-action-btn" data-action="load-all">Load all (${totalCount})</button>
+  </div>
+</div>`
+}
+
 export function renderSessionHtml(session: Session, options: RenderSessionOptions): string {
   const mode = options.mode
-  const lazy = options.lazyDetails ?? mode === 'view'
 
   let effectiveMaxTurns = options.maxTurns
   if (effectiveMaxTurns == null && mode === 'view' && session.turns.length > PAGINATION_TRIGGER_TURNS) {
@@ -442,19 +489,9 @@ export function renderSessionHtml(session: Session, options: RenderSessionOption
   const bodyHtml =
     session.turns.length === 0
       ? `<div class="mdr-jsonl-empty">No turns found in this session.</div>`
-      : `<div class="mdr-jsonl-turns">${visibleTurns.map((t) => renderTurn(t, options, lazy)).join('')}</div>`
+      : `<div class="mdr-jsonl-turns">${renderTurnsHtml(visibleTurns, options)}</div>`
 
-  const remaining = session.turns.length - visibleTurns.length
-  const paginationHtml =
-    mode === 'view' && remaining > 0
-      ? `<div class="mdr-jsonl-pagination">
-  <span class="mdr-jsonl-pagination-info">Showing ${visibleTurns.length} of ${session.turns.length} turns</span>
-  <div class="mdr-jsonl-pagination-actions">
-    <button type="button" class="mdr-jsonl-action-btn" data-action="load-more">Load more (+${Math.min(DEFAULT_PAGE_SIZE, remaining)})</button>
-    <button type="button" class="mdr-jsonl-action-btn" data-action="load-all">Load all (${session.turns.length})</button>
-  </div>
-</div>`
-      : ''
+  const paginationHtml = renderPaginationHtml(visibleTurns.length, session.turns.length, mode)
 
   return `<div class="mdr-jsonl-session" data-harness="${escapeHtml(session.meta.harness)}" data-mode="${mode}">
 ${renderHeader(session, options)}
