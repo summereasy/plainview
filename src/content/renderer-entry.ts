@@ -17,7 +17,7 @@ import {
   type SessionViewController,
 } from './jsonl'
 import { FONT_SIZE_MAP, LIGHT_THEMES, DARK_THEMES, PHONE_WIDTHS, getDefaultData } from '@/shared/types'
-import type { FontSize, StorageData, ColorMode, LightTheme, DarkTheme, ContentWidthMode, DisplayMode } from '@/shared/types'
+import type { FontSize, StorageData, ColorMode, LightTheme, DarkTheme, ContentWidthMode, DisplayMode, FileTreeSort } from '@/shared/types'
 import { getEventBus } from './plugins/event'
 import { CHECKBOX_ICONS } from './plugins/custom-checkbox'
 import blockCopyPlugin from './plugins/block-copy'
@@ -28,8 +28,10 @@ import {
   isFileInDirectory,
   normalizeFileURL,
   parseDirectoryListing,
+  sortFileTreeEntries,
   type FileTreeEntry,
 } from './file-tree'
+import { sidebarStore } from './sidebar-store'
 import { readLocalDirectoryHtml, readLocalText } from './local-file'
 import katexCss from 'katex/dist/katex.min.css?raw'
 import './style.css'
@@ -207,38 +209,6 @@ function getPhoneWidth(data: StorageData): number {
 function setDisplayMode(data: StorageData): void {
   HTML.setAttribute(ROOT_DISPLAY_ATTR, isPhoneMode(data) ? 'phone' : 'desktop')
   HTML.style.setProperty(PHONE_WIDTH_VAR, `${getPhoneWidth(data)}px`)
-}
-
-function renderSidebar(
-  side: HTMLElement,
-  content: HTMLElement,
-  slots?: {
-    sideSwitch: HTMLElement
-    fileTree: HTMLElement
-    tocTree: HTMLElement
-    tocList: HTMLElement
-    fileTreeRootURL: string | null
-    updateSideMode: (mode: 'files' | 'toc') => void
-    sideMode: 'files' | 'toc'
-  },
-): void {
-  const list = slots?.tocList ?? side
-  list.innerHTML = ''
-  buildTocTree(content).forEach((item) => list.appendChild(item.li))
-
-  if (slots) {
-    side.innerHTML = ''
-    side.appendChild(slots.sideSwitch)
-    if (slots.fileTreeRootURL) side.appendChild(slots.fileTree)
-    side.appendChild(slots.tocTree)
-    slots.updateSideMode(slots.sideMode)
-  }
-}
-
-function createSidebar(): HTMLElement {
-  const side = document.createElement('ul')
-  side.className = CN.SIDE
-  return side
 }
 
 function isDotEntry(entry: FileTreeEntry): boolean {
@@ -597,25 +567,93 @@ async function init(): Promise<void> {
   }
 
   // Sidebar
-  const mdSide = createSidebar()
+  const mdSide = document.createElement('aside')
+  mdSide.className = CN.SIDE
+  mdSide.setAttribute('aria-label', 'Reader navigation')
   const sideResizeHandle = document.createElement('div')
   sideResizeHandle.className = 'md-reader__side-resize-handle'
+  const sideControls = document.createElement('div')
+  sideControls.className = 'md-reader__side-controls'
   const sideScroll = document.createElement('div')
   sideScroll.className = 'md-reader__side-scroll'
-  const sideSwitch = document.createElement('li')
-  sideSwitch.className = 'md-reader__side-switch'
-  const searchWrap = document.createElement('li')
+  const sideSwitch = document.createElement('div')
+  sideSwitch.className = 'md-reader__side-header'
+  const searchWrap = document.createElement('div')
   searchWrap.className = 'md-reader__side-search-wrap'
-  const fileTree = document.createElement('li')
+  const searchInput = document.createElement('input')
+  const fileTools = document.createElement('div')
+  fileTools.className = 'md-reader__side-file-tools'
+  const sortButton = document.createElement('button')
+  sortButton.type = 'button'
+  sortButton.className = 'md-reader__side-file-sort'
+  const starredFilter = document.createElement('button')
+  starredFilter.type = 'button'
+  starredFilter.className = 'md-reader__side-star-filter'
+  starredFilter.textContent = '★'
+  starredFilter.title = 'Show only starred files'
+  starredFilter.setAttribute('aria-label', starredFilter.title)
+  starredFilter.setAttribute('aria-pressed', 'false')
+  let starredOnly = false
+  let fileTreeQuery = ''
+  let starredFiles: NonNullable<StorageData['starredFiles']> = data.starredFiles ?? {}
+  const pendingStarChanges = new Set<string>()
+  let fileTreeSort: FileTreeSort = data.fileTreeSort === 'mtime' ? 'mtime' : 'name'
+  const directoryRows = new WeakMap<HTMLElement, Map<FileTreeEntry, HTMLElement>>()
+  const directoryLoads = new WeakMap<HTMLElement, Promise<void>>()
+  const listedFiles = new Map<string, FileTreeEntry>()
+  updateSortButton()
+  sortButton.addEventListener('click', async () => {
+    const previous = fileTreeSort
+    const next = previous === 'name' ? 'mtime' : 'name'
+    applyFileTreeSort(next)
+    try {
+      await sidebarStore.setFileTreeSort(next)
+    } catch {
+      const saved = await sidebarStore.getFileTreeSort().catch(() => previous)
+      if (fileTreeSort === next) applyFileTreeSort(saved)
+      showToast('Unable to save file sort order', 'error')
+    }
+  })
+  starredFilter.addEventListener('click', () => {
+    starredOnly = !starredOnly
+    starredFilter.setAttribute('aria-pressed', String(starredOnly))
+    if (starredOnly) starredGroup.open = true
+    sideScroll.scrollTop = 0
+    void filterFileTree(searchInput.value.trim().toLowerCase())
+  })
+  fileTools.append(sortButton, starredFilter)
+  const fileTree = document.createElement('div')
   fileTree.className = 'md-reader__side-file-tree'
-  const tocTree = document.createElement('li')
+  const starredGroup = document.createElement('details')
+  starredGroup.className = 'md-reader__file-tree-starred'
+  starredGroup.open = true
+  const starredSummary = document.createElement('summary')
+  starredSummary.innerHTML = '<span aria-hidden="true">★</span> Starred'
+  const starredList = document.createElement('ul')
+  starredList.className = 'md-reader__file-tree-list'
+  starredGroup.append(starredSummary, starredList)
+  const starredEmpty = document.createElement('p')
+  starredEmpty.className = 'md-reader__file-tree-starred-empty'
+  const rootFileTree = document.createElement('div')
+  fileTree.append(starredGroup, starredEmpty, rootFileTree)
+  const tocTree = document.createElement('div')
   tocTree.className = 'md-reader__side-toc'
   const tocList = document.createElement('ul')
   tocList.className = 'md-reader__toc-list'
   tocTree.appendChild(tocList)
   let sideMode: 'files' | 'toc' = fileTreeRootURL ? 'files' : 'toc'
   renderSideSwitch()
-  if (fileTreeRootURL) renderFileTree(fileTreeRootURL)
+  if (fileTreeRootURL) {
+    renderFileTree(fileTreeRootURL)
+    chrome.storage.local.onChanged.addListener((changes) => {
+      if (!changes.starredFiles) return
+      starredFiles = changes.starredFiles.newValue ?? {}
+      renderStarredFiles()
+      rootFileTree.querySelectorAll<HTMLElement>('[data-file-url]').forEach((item) => {
+        updateFileStar(item.querySelector('.md-reader__file-star')!, !!starredFiles[item.dataset.fileUrl!])
+      })
+    })
+  }
 
   // Buttons
   const btnWrap = document.createElement('div')
@@ -781,8 +819,8 @@ async function init(): Promise<void> {
   }
   renderSide()
 
-  sideScroll.addEventListener('mouseenter', () => { sideHover = true })
-  sideScroll.addEventListener('mouseleave', () => { sideHover = false })
+  mdSide.addEventListener('mouseenter', () => { sideHover = true })
+  mdSide.addEventListener('mouseleave', () => { sideHover = false })
 
   function syncActiveTocItem(force = false): void {
     const scrollTop = document.documentElement.scrollTop
@@ -1311,14 +1349,10 @@ async function init(): Promise<void> {
 
   function renderSide(): void {
     renderToc()
-    sideScroll.innerHTML = ''
-    sideScroll.appendChild(sideSwitch)
-    sideScroll.appendChild(searchWrap)
+    sideControls.append(sideSwitch, searchWrap, fileTools)
     if (fileTreeRootURL) sideScroll.appendChild(fileTree)
     sideScroll.appendChild(tocTree)
-    mdSide.innerHTML = ''
-    mdSide.appendChild(sideScroll)
-    mdSide.appendChild(sideResizeHandle)
+    mdSide.append(sideControls, sideScroll, sideResizeHandle)
     updateSideMode(sideMode)
   }
 
@@ -1376,10 +1410,7 @@ async function init(): Promise<void> {
         tocList.appendChild(li)
       })
       refreshSessionHeadEls()
-      const activeTocQuery = searchWrap
-        .querySelector<HTMLInputElement>('.md-reader__side-search-input')
-        ?.value.trim()
-        .toLowerCase()
+      const activeTocQuery = searchInput.value.trim().toLowerCase()
       if (sideMode === 'toc' && activeTocQuery) {
         filterToc(activeTocQuery)
       }
@@ -1390,6 +1421,7 @@ async function init(): Promise<void> {
     headEls = Array.from(mdContent.querySelectorAll<HTMLElement>(HEADERS))
     sideLis = Array.from(tocList.querySelectorAll<HTMLElement>('.md-reader__toc-item'))
     targetIdx = null
+    if (sideMode === 'toc') filterToc(searchInput.value.trim().toLowerCase())
   }
 
   function initSideResize(): void {
@@ -1422,8 +1454,6 @@ async function init(): Promise<void> {
   }
 
   function renderSideSwitch(): void {
-    sideSwitch.innerHTML = ''
-    sideSwitch.className = 'md-reader__side-header'
     const switcher = document.createElement('div')
     switcher.className = 'md-reader__side-switch-control'
     switcher.append(
@@ -1435,20 +1465,20 @@ async function init(): Promise<void> {
     searchBtn.type = 'button'
     searchBtn.className = 'md-reader__side-search-btn'
     searchBtn.title = 'Filter'
+    searchBtn.setAttribute('aria-expanded', 'false')
     searchBtn.innerHTML = ICONS.search
 
-    searchWrap.className = 'md-reader__side-search-wrap'
-    searchWrap.innerHTML = ''
-    const searchInput = document.createElement('input')
     searchInput.type = 'text'
     searchInput.className = 'md-reader__side-search-input'
     searchInput.placeholder = 'Filter...'
+    searchInput.setAttribute('aria-label', 'Filter sidebar')
     searchWrap.appendChild(searchInput)
 
     searchBtn.addEventListener('click', () => {
       const opening = !searchWrap.classList.contains('open')
       searchWrap.classList.toggle('open', opening)
       searchBtn.classList.toggle('active', opening)
+      searchBtn.setAttribute('aria-expanded', String(opening))
       if (opening) {
         searchInput.focus()
       } else {
@@ -1473,70 +1503,55 @@ async function init(): Promise<void> {
     }
   }
 
-  async function ensureDirLoaded(item: HTMLElement): Promise<void> {
-    const childList = item.querySelector<HTMLElement>(':scope > .md-reader__file-tree-list')
-    if (!childList || childList.dataset.loaded === 'true') return
-    const dirUrl = item.dataset.dirUrl
-    if (!dirUrl) return
-    childList.dataset.loaded = 'true'
-    item.classList.add('expanded')
-    childList.hidden = false
-    const html = await readLocalDirectoryHtml(dirUrl)
-    if (!html) {
-      childList.innerHTML = ''
-      return
-    }
-    const entries = parseDirectoryListing(html, dirUrl).filter(
-      (entry) => !data.hideDotFiles || !isDotEntry(entry),
-    )
-    childList.innerHTML = ''
-    entries.forEach((entry) => childList.appendChild(renderFileTreeEntry(entry)))
-  }
-
   async function filterFileTree(q: string): Promise<void> {
+    fileTreeQuery = q
+    rootFileTree.hidden = starredOnly
+    filterStarredFiles()
+    if (starredOnly) return
     if (!q) {
-      fileTree.querySelectorAll<HTMLElement>('.md-reader__file-tree-item').forEach((item) => item.style.display = '')
+      rootFileTree.querySelectorAll<HTMLElement>('.md-reader__file-tree-item').forEach((item) => item.hidden = false)
       return
     }
-    // First, recursively load all unloaded directories
-    await loadAllDirs(fileTree)
-    // Now filter
-    const items = fileTree.querySelectorAll<HTMLElement>('.md-reader__file-tree-item')
+    const list = rootFileTree.querySelector<HTMLElement>(':scope > .md-reader__file-tree-list')
+    if (!list) return
+    await loadAllDirs(list)
+    if (q !== fileTreeQuery || starredOnly || !rootFileTree.contains(list)) return
+    const items = list.querySelectorAll<HTMLElement>('.md-reader__file-tree-item')
     items.forEach((item) => {
-      const nameEl = item.querySelector<HTMLElement>(':scope > a .md-reader__file-tree-name, :scope > button .md-reader__file-tree-name')
-      const name = nameEl?.textContent?.toLowerCase() ?? ''
       const isDir = item.classList.contains('md-reader__file-tree-item--directory')
       if (!isDir) {
-        item.style.display = name.includes(q) ? '' : 'none'
+        item.hidden = !matchesFileTreeName(item, q)
       } else {
         const hasVisibleChild = Array.from(item.querySelectorAll<HTMLElement>(':scope .md-reader__file-tree-item--file'))
-          .some((child) => {
-            const childName = child.querySelector<HTMLElement>('.md-reader__file-tree-name')?.textContent?.toLowerCase() ?? ''
-            return childName.includes(q)
-          })
-        const selfMatch = name.includes(q)
-        item.style.display = (selfMatch || hasVisibleChild) ? '' : 'none'
-        if (hasVisibleChild) {
-          item.classList.add('expanded')
-          const childList = item.querySelector<HTMLElement>(':scope > .md-reader__file-tree-list')
-          if (childList) childList.hidden = false
-        }
+          .some((child) => matchesFileTreeName(child, q))
+        item.hidden = !matchesFileTreeName(item, q) && !hasVisibleChild
+        if (hasVisibleChild) setDirectoryExpanded(item, true)
       }
     })
   }
 
-  async function loadAllDirs(container: HTMLElement): Promise<void> {
-    const unloaded = container.querySelectorAll<HTMLElement>('.md-reader__file-tree-item--directory')
-    const promises: Promise<void>[] = []
-    unloaded.forEach((item) => {
+  function matchesFileTreeName(item: HTMLElement, query: string): boolean {
+    const label = item.querySelector(':scope > button .md-reader__file-tree-name, :scope > .md-reader__file-tree-row .md-reader__file-tree-name')
+    return (label?.textContent ?? '').toLowerCase().includes(query)
+      || (item.dataset.fileName ?? '').toLowerCase().includes(query)
+  }
+
+  async function loadAllDirs(list: HTMLElement): Promise<void> {
+    await directoryLoads.get(list)
+    const directories = list.querySelectorAll<HTMLElement>(':scope > [data-dir-url]')
+    await Promise.all(Array.from(directories, async (item) => {
       const childList = item.querySelector<HTMLElement>(':scope > .md-reader__file-tree-list')
-      if (childList && childList.dataset.loaded !== 'true') {
-        promises.push(
-          ensureDirLoaded(item).then(() => loadAllDirs(item)),
-        )
-      }
-    })
-    await Promise.all(promises)
+      if (!childList) return
+      if (!directoryLoads.has(childList)) setDirectoryExpanded(item, true)
+      await loadFileTreeDirectory(item.dataset.dirUrl!, childList)
+      await loadAllDirs(childList)
+    }))
+  }
+
+  function setDirectoryExpanded(item: HTMLElement, expanded: boolean): void {
+    item.classList.toggle('expanded', expanded)
+    item.querySelector('button')!.setAttribute('aria-expanded', String(expanded))
+    item.querySelector('ul')!.hidden = !expanded
   }
 
   function filterToc(q: string): void {
@@ -1574,51 +1589,77 @@ async function init(): Promise<void> {
 
   function updateSideMode(mode: 'files' | 'toc'): void {
     sideMode = mode === 'files' && !fileTreeRootURL ? 'toc' : mode
+    fileTools.hidden = sideMode !== 'files'
     fileTree.classList.toggle('active', sideMode === 'files')
     tocTree.classList.toggle('active', sideMode === 'toc')
     sideSwitch.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
-      button.classList.toggle('active', button.dataset.mode === sideMode)
+      if (!button.dataset.mode) return
+      const active = button.dataset.mode === sideMode
+      button.classList.toggle('active', active)
+      button.setAttribute('aria-pressed', String(active))
+    })
+    applyFilter(searchInput.value.trim())
+  }
+
+  function updateSortButton(): void {
+    sortButton.textContent = fileTreeSort === 'mtime' ? 'Newest first' : 'Name A–Z'
+    sortButton.title = `Sort by ${fileTreeSort === 'mtime' ? 'name' : 'latest modification'}`
+  }
+
+  function applyFileTreeSort(mode: FileTreeSort): void {
+    fileTreeSort = mode
+    updateSortButton()
+    fileTree.querySelectorAll<HTMLElement>('.md-reader__file-tree-list').forEach((list) => {
+      const rows = directoryRows.get(list)
+      if (!rows) return
+      for (const [index, entry] of sortFileTreeEntries([...rows.keys()], mode).entries()) {
+        const row = rows.get(entry)!
+        const current = list.children[index]
+        if (row !== current) list.insertBefore(row, current ?? null)
+      }
     })
   }
 
   function renderFileTree(rootURL: string): void {
-    fileTree.innerHTML = ''
+    rootFileTree.replaceChildren()
+    listedFiles.clear()
+    renderStarredFiles()
     const title = document.createElement('div')
     title.className = 'md-reader__file-tree-title md-reader__file-tree-title--clickable'
     title.textContent = getFileName(rootURL) || 'Files'
     title.title = 'Click to expand all / collapse to first layer'
-    title.style.cursor = 'pointer'
-    let allExpanded = false
-    title.addEventListener('click', async () => {
-      if (!allExpanded) {
-        await loadAllDirs(fileTree)
-        fileTree.querySelectorAll<HTMLElement>('.md-reader__file-tree-item--directory').forEach((item) => {
-          item.classList.add('expanded')
-          const childList = item.querySelector<HTMLElement>(':scope > .md-reader__file-tree-list')
-          if (childList) childList.hidden = false
-        })
-        allExpanded = true
-      } else {
-        fileTree.querySelectorAll<HTMLElement>('.md-reader__file-tree-item--directory').forEach((item) => {
-          item.classList.remove('expanded')
-          const childList = item.querySelector<HTMLElement>(':scope > .md-reader__file-tree-list')
-          if (childList) childList.hidden = true
-        })
-        allExpanded = false
-      }
-    })
-
     const list = document.createElement('ul')
     list.className = 'md-reader__file-tree-list'
-    fileTree.append(title, list)
-    loadFileTreeDirectory(rootURL, list)
+    let allExpanded = false
+    title.addEventListener('click', async () => {
+      allExpanded = !allExpanded
+      if (allExpanded) await loadAllDirs(list)
+      list.querySelectorAll<HTMLElement>('[data-dir-url]').forEach((item) => setDirectoryExpanded(item, allExpanded))
+    })
+
+    rootFileTree.append(title, list)
+    void (async () => {
+      await loadFileTreeDirectory(rootURL, list)
+      if (rootFileTree.contains(list) && fileTreeQuery) await filterFileTree(fileTreeQuery)
+    })()
   }
 
-  async function loadFileTreeDirectory(directoryURL: string, list: HTMLElement): Promise<void> {
+  function loadFileTreeDirectory(directoryURL: string, list: HTMLElement): Promise<void> {
+    let request = directoryLoads.get(list)
+    if (!request) {
+      request = populateFileTreeDirectory(directoryURL, list)
+      directoryLoads.set(list, request)
+    }
+    return request
+  }
+
+  async function populateFileTreeDirectory(directoryURL: string, list: HTMLElement): Promise<void> {
     list.textContent = 'Loading...'
     const html = await readLocalDirectoryHtml(directoryURL)
+    if (!rootFileTree.contains(list)) return
     if (!html) {
       list.textContent = 'Unable to load files'
+      directoryLoads.delete(list)
       return
     }
 
@@ -1631,66 +1672,138 @@ async function init(): Promise<void> {
       return
     }
 
-    entries.forEach((entry) => list.appendChild(renderFileTreeEntry(entry)))
+    const rows = new Map<FileTreeEntry, HTMLElement>()
+    const fragment = document.createDocumentFragment()
+    for (const entry of sortFileTreeEntries(entries, fileTreeSort)) {
+      const row = renderFileTreeEntry(entry)
+      rows.set(entry, row)
+      fragment.append(row)
+      if (entry.type === 'file') {
+        const url = normalizeFileURL(entry.url)
+        listedFiles.set(url, entry)
+        if (starredFiles[url]) {
+          const pinnedLink = starredList.querySelector<HTMLAnchorElement>(`[data-file-url="${CSS.escape(url)}"] a`)
+          if (pinnedLink) pinnedLink.title = fileTreeTooltip(entry, true)
+        }
+      }
+    }
+    directoryRows.set(list, rows)
+    list.append(fragment)
   }
 
   function renderFileTreeEntry(entry: FileTreeEntry): HTMLElement {
+    if (entry.type === 'file') return renderFileTreeFile(entry)
     const item = document.createElement('li')
-    item.className = `md-reader__file-tree-item md-reader__file-tree-item--${entry.type}`
+    item.className = 'md-reader__file-tree-item md-reader__file-tree-item--directory'
+    item.dataset.dirUrl = entry.url
+    const button = document.createElement('button')
+    const childList = document.createElement('ul')
+    childList.className = 'md-reader__file-tree-list'
+    childList.hidden = true
+    button.type = 'button'
+    button.innerHTML = '<span class="md-reader__file-tree-caret">▸</span><span class="md-reader__file-tree-icon">□</span><span class="md-reader__file-tree-name"></span>'
+    button.querySelector('.md-reader__file-tree-name')!.textContent = entry.name
+    item.append(button, childList)
+    const containsCurrentFile = isFileInDirectory(currentFileURL, entry.url)
+    setDirectoryExpanded(item, containsCurrentFile)
+    if (containsCurrentFile) void loadFileTreeDirectory(entry.url, childList)
+    button.addEventListener('click', () => {
+      const expanded = childList.hidden
+      setDirectoryExpanded(item, expanded)
+      if (expanded) void loadFileTreeDirectory(entry.url, childList)
+    })
+    return item
+  }
 
-    if (entry.type === 'directory') {
-      item.dataset.dirUrl = entry.url
-      const button = document.createElement('button')
-      const childList = document.createElement('ul')
-      childList.className = 'md-reader__file-tree-list'
-      childList.hidden = true
-      button.type = 'button'
-      button.innerHTML = '<span class="md-reader__file-tree-caret">▸</span><span class="md-reader__file-tree-icon">□</span><span class="md-reader__file-tree-name"></span>'
-      button.querySelector('.md-reader__file-tree-name')!.textContent = entry.name
-      const containsCurrentFile = isFileInDirectory(currentFileURL, entry.url)
-      if (containsCurrentFile) {
-        item.classList.add('expanded')
-        childList.hidden = false
-        childList.dataset.loaded = 'true'
-        loadFileTreeDirectory(entry.url, childList)
-      }
-      button.addEventListener('click', () => {
-        const expanded = item.classList.toggle('expanded')
-        childList.hidden = !expanded
-        if (expanded && !childList.dataset.loaded) {
-          childList.dataset.loaded = 'true'
-          loadFileTreeDirectory(entry.url, childList)
-        }
-      })
-      item.append(button, childList)
-      return item
-    }
+  function fileTreeTooltip(entry: FileTreeEntry, showDirectory: boolean): string {
+    return [entry.name, entry.sizeText, entry.mtimeText, showDirectory ? getParentDirectoryURL(entry.url) : undefined]
+      .filter(Boolean)
+      .join('\n')
+  }
 
+  function renderFileTreeFile(entry: FileTreeEntry, pinned = false): HTMLElement {
+    const url = normalizeFileURL(entry.url)
+    const item = document.createElement('li')
+    item.className = 'md-reader__file-tree-item md-reader__file-tree-item--file'
+    item.dataset.fileUrl = url
+    item.dataset.fileName = entry.name
+    const row = document.createElement('div')
+    row.className = 'md-reader__file-tree-row'
     const link = document.createElement('a')
-    link.href = entry.url
-    const fileIcon = isJsonlFileURL(entry.url) ? 'J' : 'M'
-    link.innerHTML = `<span class="md-reader__file-tree-spacer"></span><span class="md-reader__file-tree-icon">${fileIcon}</span><span class="md-reader__file-tree-name"></span>`
+    link.href = url
+    link.title = fileTreeTooltip(entry, pinned)
+    const fileIcon = isJsonlFileURL(url) ? 'J' : 'M'
+    link.innerHTML = `<span class="md-reader__file-tree-icon" aria-hidden="true">${fileIcon}</span><span class="md-reader__file-tree-label"><span class="md-reader__file-tree-name"></span></span>`
     link.querySelector('.md-reader__file-tree-name')!.textContent = entry.name
-    if (normalizeFileURL(entry.url) === currentFileURL) item.classList.add('active')
+    setFileTreeItemActive(item, link, url === currentFileURL)
     link.addEventListener('click', (event) => {
-      if (!fileTreeRootURL) return
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+      // 跨根目录交给浏览器导航，使重新加载时也能正确恢复目录。
+      if (!fileTreeRootURL || !isFileInDirectory(url, fileTreeRootURL)) return
       event.preventDefault()
       void storage.set(FILE_TREE_ROOT_STORAGE_KEY, fileTreeRootURL)
-      void openMarkdownFile(entry.url)
+      void openMarkdownFile(url)
     })
-    item.appendChild(link)
+
+    const starButton = document.createElement('button')
+    starButton.type = 'button'
+    starButton.className = 'md-reader__file-star'
+    starButton.setAttribute('aria-label', `Star ${entry.name}`)
+    updateFileStar(starButton, !!starredFiles[url])
+    starButton.addEventListener('click', async () => {
+      if (pendingStarChanges.has(url)) return
+      pendingStarChanges.add(url)
+      try {
+        if (starredFiles[url]) await sidebarStore.unstarFile(url)
+        else await sidebarStore.starFile({ url, name: entry.name })
+      } catch {
+        showToast('Unable to update starred files', 'error')
+      } finally {
+        pendingStarChanges.delete(url)
+      }
+    })
+    row.append(link, starButton)
+    item.append(row)
     return item
+  }
+
+  function updateFileStar(button: HTMLButtonElement, starred: boolean): void {
+    button.textContent = starred ? '★' : '☆'
+    button.title = starred ? 'Remove star' : 'Star file'
+    button.setAttribute('aria-pressed', String(starred))
+  }
+
+  function renderStarredFiles(): void {
+    const hadFocus = starredList.contains(document.activeElement)
+    const files = Object.values(starredFiles).sort((a, b) => b.starredAt - a.starredAt)
+    const fragment = document.createDocumentFragment()
+    for (const file of files) {
+      const entry = listedFiles.get(file.url) ?? { url: file.url, name: file.name, type: 'file' }
+      fragment.append(renderFileTreeFile(entry, true))
+    }
+    starredList.replaceChildren(fragment)
+    filterStarredFiles()
+    if (hadFocus) (starredGroup.hidden ? starredFilter : starredSummary).focus()
+  }
+
+  function filterStarredFiles(): void {
+    const rows = Array.from(starredList.querySelectorAll<HTMLElement>('.md-reader__file-tree-item'))
+    for (const row of rows) row.hidden = !!fileTreeQuery && !matchesFileTreeName(row, fileTreeQuery)
+    starredGroup.hidden = rows.every((row) => row.hidden)
+    starredEmpty.hidden = !starredOnly || !starredGroup.hidden
+    starredEmpty.textContent = rows.length ? 'No matching starred files' : 'No starred files'
+  }
+
+  function setFileTreeItemActive(item: HTMLElement, link: HTMLAnchorElement, active: boolean): void {
+    item.classList.toggle('active', active)
+    if (active) link.setAttribute('aria-current', 'page')
+    else link.removeAttribute('aria-current')
   }
 
   function updateFileTreeActive(url: string): void {
     const targetURL = normalizeFileURL(url)
-    fileTree.querySelectorAll<HTMLElement>('.md-reader__file-tree-item.active').forEach((item) => {
-      item.classList.remove('active')
-    })
-    fileTree.querySelectorAll<HTMLAnchorElement>('.md-reader__file-tree-item--file > a').forEach((link) => {
-      if (normalizeFileURL(link.href) === targetURL) {
-        link.closest('.md-reader__file-tree-item')?.classList.add('active')
-      }
+    fileTree.querySelectorAll<HTMLElement>('[data-file-url]').forEach((item) => {
+      setFileTreeItemActive(item, item.querySelector('a')!, item.dataset.fileUrl === targetURL)
     })
   }
 
