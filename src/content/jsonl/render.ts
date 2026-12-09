@@ -320,9 +320,9 @@ function renderTruncatedControl(truncated: boolean | undefined, options: RenderS
 
 export function renderMessageBodyHtml(
   item: UserTraceItem | AssistantTraceItem,
-  options: Pick<RenderSessionOptions, 'mode' | 'fullOutputItemIds' | 'renderMarkdown'>,
+  options: Pick<RenderSessionOptions, 'mode' | 'expandedItemIds' | 'renderMarkdown'>,
 ): string {
-  if (options.mode === 'export' || options.fullOutputItemIds?.has(item.id)) {
+  if (options.mode === 'export' || options.expandedItemIds?.has(item.id)) {
     return item.text.trim() ? options.renderMarkdown(item.text) : ''
   }
 

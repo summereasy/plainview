@@ -32,7 +32,17 @@ import {
   sortFileTreeEntries,
   type FileTreeEntry,
 } from './file-tree'
-import { getCachedSessionTitle, sidebarStore } from './sidebar-store'
+import {
+  findSessionFile,
+  getCachedSessionTitle,
+  hasSameFileVersion,
+  normalizeFileTreeSort,
+  resolveSessionTitle,
+  sidebarStore,
+  sortStarredFiles,
+  type SessionFile,
+  type SessionTitle,
+} from './sidebar-store'
 import { extractSessionTitleFromChunk } from './session-title'
 import { isLocalFileUrl, readLocalDirectoryHtml, readLocalHead, readLocalText } from './local-file'
 import katexCss from 'katex/dist/katex.min.css?raw'
@@ -62,9 +72,7 @@ const CURRENT_FILE_QUERY_KEY = 'mdReaderFile'
 const KATEX_STYLE_ID = 'md-reader-katex-style'
 const LARGE_JSONL_BYTES = 512 * 1024
 const SESSION_TITLE_FULL_READ_LIMIT = 256 * 1024
-const SESSION_TITLE_HEAD_BYTES = 65_536
 const SESSION_TITLE_SCAN_CONCURRENCY = 3
-type SessionTitle = Pick<SessionTitleCacheEntry, 'title' | 'source' | 'harness'>
 const darkMQL = window.matchMedia('(prefers-color-scheme: dark)')
 type ResolvedTheme = 'light' | 'dark' | 'nordic' | 'claude' | 'catppuccin' | 'tokyo-night' | 'github-dark' | 'everforest' | 'catppuccin-latte' | 'github-light' | 'rose-pine-dawn' | 'everforest-light'
 
@@ -146,10 +154,6 @@ const eventBus = getEventBus()
 
 function updateSplashTheme(data: StorageData): void {
   window.__mdReaderSplash?.setTheme(toSplashTheme(resolveTheme(data)))
-}
-
-function removeSplash(): void {
-  window.__mdReaderSplash?.remove()
 }
 
 function createDocumentLoading(): HTMLElement {
@@ -430,7 +434,7 @@ async function init(): Promise<void> {
   updateSplashTheme(data)
   if (!data.enable) {
     registerReloadOnlyListener()
-    removeSplash()
+    window.__mdReaderSplash?.remove('immediate')
     return
   }
 
@@ -440,7 +444,7 @@ async function init(): Promise<void> {
   const isDirectJsonl = !queryFileURL && isJsonlFileURL(currentFileURL)
   if (isDirectJsonl && data.enableJsonlViewer === false) {
     registerReloadOnlyListener()
-    removeSplash()
+    window.__mdReaderSplash?.remove('immediate')
     return
   }
 
@@ -464,7 +468,7 @@ async function init(): Promise<void> {
     initialSession = parseJsonlSession(currentRaw, { filename })
     if (!initialSession) {
       registerReloadOnlyListener()
-      removeSplash()
+      window.__mdReaderSplash?.remove('immediate')
       return
     }
   }
@@ -603,12 +607,13 @@ async function init(): Promise<void> {
   let fileTreeQuery = ''
   let starredFiles: NonNullable<StorageData['starredFiles']> = data.starredFiles ?? {}
   const pendingStarChanges = new Set<string>()
-  let fileTreeSort: FileTreeSort = data.fileTreeSort === 'mtime' ? 'mtime' : 'name'
+  let fileTreeSort = normalizeFileTreeSort(data.fileTreeSort)
   const directoryRows = new WeakMap<HTMLElement, Map<FileTreeEntry, HTMLElement>>()
   const directoryLoads = new WeakMap<HTMLElement, Promise<void>>()
   const directoryReads = new Map<string, Promise<FileTreeEntry[] | undefined>>()
   const listedFiles = new Map<string, FileTreeEntry>()
   const sessionTitleCache = data.sessionTitleCache ?? {}
+  const failedTitleWrites = new WeakSet<SessionTitleCacheEntry>()
   const sessionRows = new Map<string, HTMLElement>()
   const starredSessionRows = new Map<string, HTMLElement>()
   const pendingTitleRows = new Set<HTMLElement>()
@@ -942,7 +947,7 @@ async function init(): Promise<void> {
           if (parsed) {
             updateRaw(res)
             currentSession = parsed
-            void backfillSessionTitle(currentFileURL, parsed)
+            void backfillSessionTitle(currentFileURL, parsed, { refresh: true })
             sessionController.update(parsed)
             fillVisibleRaw()
             renderToc()
@@ -954,7 +959,7 @@ async function init(): Promise<void> {
           fillVisibleRaw()
           renderToc()
           if (currentSession) {
-            void backfillSessionTitle(currentFileURL, currentSession)
+            void backfillSessionTitle(currentFileURL, currentSession, { refresh: true })
             window.scrollTo({ left: prevScrollX, top: prevScrollY })
           }
         }
@@ -1027,7 +1032,7 @@ async function init(): Promise<void> {
   }
   BODY.classList.add('md-reader')
   applyDisplayMode()
-  removeSplash()
+  window.__mdReaderSplash?.remove()
   if (queryFileURL) {
     await openMarkdownFile(queryFileURL, { updateHistory: false })
   } else {
@@ -1718,6 +1723,8 @@ async function init(): Promise<void> {
   }
 
   async function readSessionDirectoryMetadata(directoryURL: string): Promise<FileTreeEntry[] | undefined> {
+    const pending = directoryReads.get(directoryURL)
+    if (pending) return await pending
     const html = await readLocalText(directoryURL, 'readFile', { skipSwFallback: true })
     return html ? parseDirectoryListing(html, directoryURL) : undefined
   }
@@ -1807,7 +1814,7 @@ async function init(): Promise<void> {
 
   function renderSessionTitleRow(row: HTMLElement, file: FileTreeEntry, pinned: boolean): void {
     const cached = cachedTitleForRow(file)
-    const title = cached?.title
+    const title = cached?.title || (pinned ? starredFiles[normalizeFileURL(file.url)]?.title : undefined)
     const link = row.querySelector('a')!
     link.title = [title, fileTreeTooltip(file, pinned)].filter(Boolean).join('\n')
     link.classList.toggle('md-reader__file-tree-session', !!title)
@@ -1816,7 +1823,7 @@ async function init(): Promise<void> {
     meta.hidden = !title
     if (title) {
       meta.querySelector('.md-reader__file-tree-filename')!.textContent = file.name
-      meta.querySelector('.md-reader__file-tree-size')!.textContent = file.sizeText || formatBytes(file.sizeBytes ?? cached.sizeBytes)
+      meta.querySelector('.md-reader__file-tree-size')!.textContent = file.sizeText || formatBytes(file.sizeBytes ?? cached?.sizeBytes)
     }
     unobserveTitleRow(row)
     if (!cached && !pageHidden && isLocalFileUrl(file.url)) titleObserver?.observe(row)
@@ -1879,68 +1886,57 @@ async function init(): Promise<void> {
   }
 
   async function scanSessionTitle(url: string, file: FileTreeEntry, generation: number): Promise<void> {
-    const { mtime, sizeBytes } = file
     try {
-      const isPartial = sizeBytes === undefined || sizeBytes > SESSION_TITLE_FULL_READ_LIMIT
-      const text = isPartial
-        ? (await readLocalHead(url, SESSION_TITLE_HEAD_BYTES))?.text
-        : await readLocalText(url, 'readFile', { skipSwFallback: true })
+      const fullRead = file.sizeBytes !== undefined && file.sizeBytes <= SESSION_TITLE_FULL_READ_LIMIT
+      const head = fullRead ? undefined : await readLocalHead(url)
+      const text = fullRead
+        ? await readLocalText(url, 'readFile', { skipSwFallback: true })
+        : head?.text
       if (text === undefined || generation !== titleScanGeneration) return
       const latest = sessionFile(url)
-      if (latest.mtime !== mtime || latest.sizeBytes !== sizeBytes || cachedTitleForRow(latest)) return
+      if (!hasSameFileVersion(file, latest) || cachedTitleForRow(latest)) return
       // 空标题标记已读取但未识别的版本。读取失败则保留再次探测的机会。
-      const title = extractSessionTitleFromChunk(text, { isPartial }) ?? { title: '', source: 'first-user' }
-      const value = cacheSessionTitle(url, file, title)
-      void persistSessionTitle(url, value)
+      const title = extractSessionTitleFromChunk(text, { isPartial: head?.truncated }) ?? { title: '', source: 'first-user' }
+      void persistSessionTitle(url, file, title)
     } finally {
       activeTitleScans.delete(url)
       runTitleScans()
     }
   }
 
-  function cacheSessionTitle(url: string, file: FileTreeEntry, title: SessionTitle): SessionTitleCacheEntry {
-    const cached = getCachedSessionTitle(sessionTitleCache, file)
-    const preferred = cached?.source === 'explicit' && title.source === 'first-user' ? cached : title
-    const value = { ...preferred, mtime: file.mtime, sizeBytes: file.sizeBytes, updatedAt: Date.now() }
-    sessionTitleCache[url] = value
-    refreshSessionTitleRows(url)
-    return value
-  }
-
-  async function persistSessionTitle(url: string, value: SessionTitleCacheEntry): Promise<void> {
+  async function persistSessionTitle(url: string, file: SessionFile, title: SessionTitle): Promise<void> {
+    const value = resolveSessionTitle(sessionTitleCache, file, title)
+    const star = starredFiles[url]
+    if (sessionTitleCache[url] !== value) {
+      sessionTitleCache[url] = value
+      refreshSessionTitleRows(url)
+    } else if (!failedTitleWrites.has(value) && !(star && value.title && star.title !== value.title)) {
+      return
+    }
     try {
-      const saved = await sidebarStore.setSessionTitle({ url, mtime: value.mtime, sizeBytes: value.sizeBytes }, value)
+      const saved = await sidebarStore.setSessionTitle(file, value)
       if (sessionTitleCache[url] !== value) return
       sessionTitleCache[url] = saved
       if (saved.title !== value.title) refreshSessionTitleRows(url)
     } catch {
-      // 存储不可用时，本页仍可使用内存中的标题。
+      // 保留本页标题，下次回填时重试持久化。
+      failedTitleWrites.add(value)
     }
   }
 
-  async function backfillSessionTitle(url: string, session: Session): Promise<void> {
-    const parent = getParentDirectoryURL(url)
-    if (!parent) return
+  function parsedSessionTitle(session: Session): SessionTitle | undefined {
     const explicit = session.meta.title?.trim()
     const summary = explicit || session.turns.find((turn) => turn.summary.trim())?.summary.trim()
-    if (!summary) return
-    const title: SessionTitle = { title: summary, source: explicit ? 'explicit' : 'first-user', harness: session.meta.harness }
-    const file = sessionFile(url)
-    const provisional = cacheSessionTitle(url, file, title)
+    return summary ? { title: summary, source: explicit ? 'explicit' : 'first-user', harness: session.meta.harness } : undefined
+  }
 
-    // 文件可能在打开或自动刷新前被追加。用当前目录元信息校验完整解析后的标题。
-    const entries = await (directoryReads.get(parent) ?? readSessionDirectoryMetadata(parent))
-    if (sessionTitleCache[url] !== provisional) return
-    const fresh = entries?.find((entry) => entry.type === 'file' && normalizeFileURL(entry.url) === url)
-    const listed = listedFiles.get(url)
-    if (listed && fresh) {
-      listed.mtime = fresh.mtime
-      listed.mtimeText = fresh.mtimeText
-      listed.sizeBytes = fresh.sizeBytes
-      listed.sizeText = fresh.sizeText
-    }
-    const value = cacheSessionTitle(url, fresh ?? listed ?? file, title)
-    await persistSessionTitle(url, value)
+  async function backfillSessionTitle(url: string, session: Session, { refresh = false } = {}): Promise<void> {
+    const title = parsedSessionTitle(session)
+    if (!title || !isLocalFileUrl(url)) return
+    const raw = currentRaw
+    const file = await findSessionFile(url, listedFiles, refresh ? undefined : readSessionDirectoryMetadata)
+    if (currentFileURL !== url || currentRaw !== raw) return
+    await persistSessionTitle(url, file, title)
   }
 
   function renderFileTreeFile(entry: FileTreeEntry, pinned = false): HTMLElement {
@@ -1977,7 +1973,12 @@ async function init(): Promise<void> {
       pendingStarChanges.add(url)
       try {
         if (starredFiles[url]) await sidebarStore.unstarFile(url)
-        else await sidebarStore.starFile({ url, name: entry.name })
+        else {
+          const file = sessionFile(url)
+          const activeTitle = currentFileURL === url && currentSession ? parsedSessionTitle(currentSession) : undefined
+          const title = activeTitle ? resolveSessionTitle(sessionTitleCache, file, activeTitle).title : cachedTitleForRow(file)?.title
+          await sidebarStore.starFile({ url, name: entry.name, mtime: file.mtime, sizeBytes: file.sizeBytes, title })
+        }
       } catch {
         showToast('Unable to update starred files', 'error')
       } finally {
@@ -2007,7 +2008,7 @@ async function init(): Promise<void> {
     const hadFocus = starredList.contains(document.activeElement)
     for (const row of starredSessionRows.values()) unobserveTitleRow(row)
     starredSessionRows.clear()
-    const files = Object.values(starredFiles).sort((a, b) => b.starredAt - a.starredAt)
+    const files = sortStarredFiles(starredFiles)
     const fragment = document.createDocumentFragment()
     for (const file of files) {
       const entry = listedFiles.get(file.url) ?? { url: file.url, name: file.name, type: 'file' }

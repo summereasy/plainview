@@ -181,6 +181,16 @@ function extractContentParts(content: unknown): { text: string; media: MediaAtta
   return { text: texts.join('\n'), media }
 }
 
+function getCodexUserContent(obj: ParsedLine['obj']): unknown {
+  const payload = isRecord(obj.payload) ? obj.payload : undefined
+  if (obj.type === 'event_msg' && payload?.type === 'item_completed') {
+    const item = payload.item
+    if (isRecord(item) && item.type === 'UserMessage') return item.content
+  }
+  const message = obj.type === 'response_item' ? payload : obj
+  if (message?.type === 'message' && message.role === 'user') return message.content
+}
+
 function extractTextArray(value: unknown): string[] {
   if (typeof value === 'string') {
     return value.trim() ? [value] : []
@@ -285,6 +295,18 @@ export const codexAdapter: HarnessAdapter = {
   detect(sampleRecords: ParsedLine[]): boolean {
     if (sampleRecords.length === 0) return false
     return isNewCodexEnvelope(sampleRecords) || isLegacyFlatCodex(sampleRecords)
+  },
+
+  sniffTitle(records) {
+    for (const { obj } of records) {
+      const content = getCodexUserContent(obj)
+      if (content === undefined) continue
+      const { text } = extractContentParts(content)
+      const prompt = text.replace(/<environment_context\b[^>]*>[\s\S]*?(?:<\/environment_context\s*>|$)/gi, '')
+      const title = extractFirstLineSummary(prompt)
+      if (title) return { title, source: 'first-user' }
+    }
+    return null
   },
 
   parse(input: ParseInput): Session {

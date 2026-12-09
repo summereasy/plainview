@@ -4,6 +4,8 @@
 // Chrome 拒绝 (Not allowed to load local resource), 只能靠重试恢复。这里用一个扩展 origin
 // 的隐藏 iframe (file-fetch-frame.html) 代劳, 失败时回退到 background 的原有逻辑。
 
+import { DEFAULT_HEAD_BYTES } from './sidebar-store'
+
 const CHANNEL = 'md-reader:local-file'
 const FRAME_FILE = 'file-fetch-frame.html'
 const FRAME_TIMEOUT_MS = 10_000
@@ -175,7 +177,7 @@ export function readLocalText(
 }
 
 /** 读取本地文件前缀，仅走扩展源 iframe。 */
-export async function readLocalHead(url: string, maxBytes?: number): Promise<LocalFileHead | undefined> {
+export async function readLocalHead(url: string, maxBytes = DEFAULT_HEAD_BYTES): Promise<LocalFileHead | undefined> {
   if (!isLocalFileUrl(url)) return undefined
   try {
     return await readInFrame(url, 'head', maxBytes)
