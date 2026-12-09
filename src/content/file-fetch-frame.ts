@@ -11,26 +11,10 @@
 //        本文件 postMessage 回应 { channel, type: 'response', id, ok, value | error }.
 //        加载完成后先发一条 { channel, type: 'ready' } 通知对端。
 
+import type { FrameRequest, FrameResponse, LocalFileHead } from './local-file'
+
 const CHANNEL = 'md-reader:local-file'
-
-type RequestMode = 'text' | 'dataUrl'
-
-interface FrameRequest {
-  channel: string
-  type: 'request'
-  id: number
-  url: string
-  mode: RequestMode
-}
-
-interface FrameResponse {
-  channel: string
-  type: 'response'
-  id: number
-  ok: boolean
-  value?: string
-  error?: string
-}
+const DEFAULT_HEAD_BYTES = 65_536
 
 function reply(message: FrameResponse): void {
   window.parent.postMessage(message, '*')
@@ -55,9 +39,49 @@ async function fetchDataUrl(url: string): Promise<string> {
   })
 }
 
+async function fetchHead(url: string, requestedBytes = DEFAULT_HEAD_BYTES): Promise<LocalFileHead> {
+  if (!url.startsWith('file:')) throw new Error('head mode requires a file URL')
+  const maxBytes = Number.isSafeInteger(requestedBytes) && requestedBytes >= 0 ? requestedBytes : DEFAULT_HEAD_BYTES
+  const res = await fetch(url)
+  const decoder = new TextDecoder()
+  if (!res.body) {
+    const bytes = new TextEncoder().encode(await res.text())
+    const truncated = bytes.length > maxBytes
+    return { text: decoder.decode(bytes.subarray(0, maxBytes), { stream: truncated }), truncated }
+  }
+
+  const reader = res.body.getReader()
+  let text = ''
+  let remaining = maxBytes
+  try {
+    while (remaining > 0) {
+      const { value, done } = await reader.read()
+      if (done) return { text: text + decoder.decode(), truncated: false }
+      const chunk = value.subarray(0, remaining)
+      text += decoder.decode(chunk, { stream: true })
+      remaining -= chunk.length
+    }
+    await reader.cancel()
+    return { text, truncated: true }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
 async function handleRequest(request: FrameRequest): Promise<void> {
   try {
-    const value = request.mode === 'dataUrl' ? await fetchDataUrl(request.url) : await fetchText(request.url)
+    let value: string | LocalFileHead
+    switch (request.mode) {
+      case 'head':
+        value = await fetchHead(request.url, request.maxBytes)
+        break
+      case 'dataUrl':
+        value = await fetchDataUrl(request.url)
+        break
+      case 'text':
+        value = await fetchText(request.url)
+        break
+    }
     reply({ channel: CHANNEL, type: 'response', id: request.id, ok: true, value })
   } catch (err) {
     const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
@@ -70,12 +94,10 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
   const data = event.data as Partial<FrameRequest> | null
   if (!data || data.channel !== CHANNEL || data.type !== 'request') return
   if (typeof data.id !== 'number' || typeof data.url !== 'string') return
-  if (data.mode !== 'text' && data.mode !== 'dataUrl') return
-  void handleRequest({ channel: CHANNEL, type: 'request', id: data.id, url: data.url, mode: data.mode })
+  if (data.mode !== 'text' && data.mode !== 'dataUrl' && data.mode !== 'head') return
+  const maxBytes = typeof data.maxBytes === 'number' ? data.maxBytes : undefined
+  void handleRequest({ channel: CHANNEL, type: 'request', id: data.id, url: data.url, mode: data.mode, maxBytes })
 })
 
 // 通知内容脚本可以发请求了
 window.parent.postMessage({ channel: CHANNEL, type: 'ready' }, '*')
-
-// 该文件作为独立模块编译, 避免声明泄漏到全局作用域
-export {}
