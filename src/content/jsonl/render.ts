@@ -121,7 +121,12 @@ export function renderItemDetailHtml(item: TraceItem, options: RenderItemDetailO
       sections.push(
         `<div class="mdr-jsonl-tool-section"><div class="mdr-jsonl-tool-section-label">Output${sizeTag}</div>${codeHtml}${expandBar}</div>`,
       )
-    } else if (item.errorMessage) {
+    }
+
+    if (
+      item.errorMessage &&
+      (!item.outputText || !item.outputText.trimStart().startsWith(item.errorMessage.replace(/…$/, '')))
+    ) {
       sections.push(
         `<div class="mdr-jsonl-tool-section mdr-jsonl-tool-section--error"><div class="mdr-jsonl-tool-section-label">Error</div><pre class="mdr-jsonl-error-body">${escapeHtml(item.errorMessage)}</pre></div>`,
       )
@@ -273,10 +278,19 @@ function renderToolbar(session: Session, options: RenderSessionOptions): string 
 </div>`
 }
 
+function renderTruncatedControl(truncated: boolean | undefined, options: RenderSessionOptions): string {
+  if (!truncated) return ''
+  const badge = `<span class="mdr-jsonl-pill mdr-jsonl-pill--warn">Truncated</span>`
+  if (options.mode === 'view' && options.canLoadFullTranscript) {
+    return `${badge}<button type="button" class="mdr-jsonl-inline-action" data-action="load-full-transcript">Load full</button>`
+  }
+  return badge
+}
+
 function renderUserItem(item: UserTraceItem, options: RenderSessionOptions): string {
   const bodyHtml = item.text.trim() ? options.renderMarkdown(item.text) : ''
   const rawBtn = renderRawSourceButton(item.sourceLines, item.id, options.mode)
-  const truncatedBadge = item.truncated ? `<span class="mdr-jsonl-pill mdr-jsonl-pill--warn">Truncated</span>` : ''
+  const truncatedBadge = renderTruncatedControl(item.truncated, options)
   return `<div class="mdr-jsonl-item mdr-jsonl-item--user" data-item-id="${escapeHtml(item.id)}" data-item-kind="user">
   <div class="mdr-jsonl-item-head">
     <span class="mdr-jsonl-role mdr-jsonl-role--user">User</span>
@@ -297,7 +311,7 @@ function renderAssistantItem(item: AssistantTraceItem, options: RenderSessionOpt
   if (item.durationMs != null) chips.push(`<span class="mdr-jsonl-pill">${escapeHtml(formatDuration(item.durationMs))}</span>`)
   const tok = formatTokens(item.tokens)
   if (tok) chips.push(`<span class="mdr-jsonl-pill">${escapeHtml(tok)}</span>`)
-  if (item.truncated) chips.push(`<span class="mdr-jsonl-pill mdr-jsonl-pill--warn">Truncated</span>`)
+  if (item.truncated) chips.push(renderTruncatedControl(item.truncated, options))
 
   return `<div class="mdr-jsonl-item mdr-jsonl-item--assistant" data-item-id="${escapeHtml(item.id)}" data-item-kind="assistant">
   <div class="mdr-jsonl-item-head">
@@ -316,6 +330,7 @@ function renderThinkingItem(item: ThinkingTraceItem, options: RenderSessionOptio
     ? 'Encrypted reasoning'
     : extractFirstLineSummary(item.text, 96) || 'Thinking'
   const durPill = item.durationMs != null ? `<span class="mdr-jsonl-pill">${escapeHtml(formatDuration(item.durationMs))}</span>` : ''
+  const truncatedCtrl = renderTruncatedControl(item.truncated, options)
   const body = lazy
     ? ''
     : renderItemDetailHtml(item, {
@@ -330,6 +345,7 @@ function renderThinkingItem(item: ThinkingTraceItem, options: RenderSessionOptio
     <span class="mdr-jsonl-card-tag mdr-jsonl-card-tag--thinking">${item.encrypted ? 'Encrypted' : 'Thinking'}</span>
     <span class="mdr-jsonl-card-preview">${escapeHtml(preview)}</span>
     ${durPill}
+    ${truncatedCtrl}
     ${rawBtn}
   </summary>
   <div class="mdr-jsonl-card-body">${body}</div>
@@ -357,7 +373,7 @@ function renderToolItem(item: ToolTraceItem, options: RenderSessionOptions, lazy
     metaPills.push(`<span class="mdr-jsonl-pill">img ×${item.media.length}</span>`)
   }
   if (item.truncated) {
-    metaPills.push(`<span class="mdr-jsonl-pill mdr-jsonl-pill--warn">Truncated</span>`)
+    metaPills.push(renderTruncatedControl(item.truncated, options))
   }
 
   const body = lazy
@@ -383,11 +399,13 @@ function renderToolItem(item: ToolTraceItem, options: RenderSessionOptions, lazy
 
 function renderMilestoneItem(item: MilestoneTraceItem, options: RenderSessionOptions): string {
   const rawBtn = renderRawSourceButton(item.sourceLines, item.id, options.mode)
+  const truncatedCtrl = renderTruncatedControl(item.truncated, options)
   const detail = item.detail ? `<div class="mdr-jsonl-milestone-detail">${escapeHtml(item.detail)}</div>` : ''
   return `<div class="mdr-jsonl-item mdr-jsonl-item--milestone mdr-jsonl-milestone--${escapeHtml(item.variant)}" data-item-id="${escapeHtml(item.id)}" data-item-kind="milestone">
   <div class="mdr-jsonl-milestone-head">
     <span class="mdr-jsonl-milestone-badge">${escapeHtml(item.variant)}</span>
     <span class="mdr-jsonl-milestone-title">${escapeHtml(item.title)}</span>
+    ${truncatedCtrl}
     <span class="mdr-jsonl-head-spacer"></span>
     ${rawBtn}
   </div>

@@ -2,6 +2,7 @@ import type { HarnessAdapter, ParseOptions, Session } from './types'
 import { parseJsonlRecords } from './utils'
 import { piAdapter } from './adapters/pi'
 import { stsAdapter } from './adapters/sts'
+import { agyAdapter } from './adapters/agy'
 import { claudeAdapter } from './adapters/claude'
 
 /**
@@ -11,6 +12,7 @@ import { claudeAdapter } from './adapters/claude'
 export const ADAPTERS: readonly HarnessAdapter[] = [
   piAdapter,
   stsAdapter,
+  agyAdapter,
   claudeAdapter,
 ]
 
