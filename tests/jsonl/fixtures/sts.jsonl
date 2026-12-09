@@ -1,0 +1,10 @@
+{"type":"session","harness":"smolagents","id":"sts-sess-001","title":"Check package dependencies","model":"deepseek-r1","cwd":"/workspace/demo","timestamp":"2026-04-03T08:00:00.000Z"}
+{"type":"message","role":"system","content":"You are a helpful coding assistant.","timestamp":"2026-04-03T08:00:00.100Z"}
+{"type":"message","role":"user","content":"Read package.json and check scripts.","timestamp":"2026-04-03T08:00:01.000Z"}
+{"type":"message","role":"assistant","reasoning_content":"I should read package.json to inspect available scripts.","content":"","tool_calls":[{"id":"call_sts_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"package.json\"}"}}],"usage":{"prompt_tokens":300,"completion_tokens":45,"total_tokens":345},"timestamp":"2026-04-03T08:00:02.000Z"}
+{"type":"message","role":"tool","tool_call_id":"call_sts_1","name":"read_file","content":"{\"scripts\":{\"test\":\"bun test\"}}","timestamp":"2026-04-03T08:00:02.200Z"}
+{"type":"message","role":"assistant","thinking":"Only a test script is defined.","content":"`package.json` defines `test: bun test`.","usage":{"prompt_tokens":420,"completion_tokens":30,"total_tokens":450},"timestamp":"2026-04-03T08:00:04.000Z"}
+{"type":"message","role":"user","content":"Now run the test suite.","timestamp":"2026-04-03T08:00:05.000Z"}
+{"type":"message","role":"assistant","tool_calls":[{"id":"call_sts_2","type":"function","function":{"name":"run_command","arguments":{"command":"bun test"}}}],"timestamp":"2026-04-03T08:00:06.000Z"}
+{"type":"message","role":"tool","tool_call_id":"call_sts_2","name":"run_command","is_error":true,"content":"FAIL: 1 test failed","timestamp":"2026-04-03T08:00:07.000Z"}
+{"type":"message","role":"assistant","content":"Tests failed with 1 failure.","timestamp":"2026-04-03T08:00:08.000Z"}
