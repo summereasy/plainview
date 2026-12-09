@@ -1,6 +1,7 @@
 import type { HarnessAdapter, ParseOptions, Session } from './types'
 import { parseJsonlRecords } from './utils'
 import { piAdapter } from './adapters/pi'
+import { agyAdapter } from './adapters/agy'
 
 /**
  * Ordered registry of Harness adapters.
@@ -8,6 +9,7 @@ import { piAdapter } from './adapters/pi'
  */
 export const ADAPTERS: readonly HarnessAdapter[] = [
   piAdapter,
+  agyAdapter,
 ]
 
 /**

@@ -228,6 +228,8 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
         render(false)
         options.onTurnsRendered?.()
       } else if (action === 'load-full-transcript') {
+        event.preventDefault()
+        event.stopPropagation()
         void options.onOpenSiblingFile?.('transcript_full.jsonl')
       }
     }
@@ -247,9 +249,25 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
     render(true)
   }
 
+  const handleMediaError = (event: Event) => {
+    const target = event.target
+    if (!(target instanceof HTMLImageElement) || !target.classList.contains('mdr-jsonl-media-img')) return
+    const figure = target.closest('.mdr-jsonl-media-item')
+    const label = target.getAttribute('alt') || target.getAttribute('src') || 'Image'
+    const fallback = document.createElement('div')
+    fallback.className = 'mdr-jsonl-media-missing'
+    fallback.textContent = `Image unavailable (${label})`
+    if (figure) {
+      figure.replaceWith(fallback)
+    } else {
+      target.replaceWith(fallback)
+    }
+  }
+
   container.addEventListener('toggle', handleToggle, true)
   container.addEventListener('click', handleClick)
   container.addEventListener('change', handleChange)
+  container.addEventListener('error', handleMediaError, true)
 
   render(false)
 
@@ -286,6 +304,7 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
       container.removeEventListener('toggle', handleToggle, true)
       container.removeEventListener('click', handleClick)
       container.removeEventListener('change', handleChange)
+      container.removeEventListener('error', handleMediaError, true)
     },
   }
 }
