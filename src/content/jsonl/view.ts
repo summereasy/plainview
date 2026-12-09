@@ -3,7 +3,9 @@ import {
   DEFAULT_PAGE_SIZE,
   PAGINATION_TRIGGER_TURNS,
   renderItemDetailHtml,
+  renderPaginationHtml,
   renderSessionHtml,
+  renderTurnsHtml,
 } from './render'
 import { formatSourceLinesLabel, sliceRawJsonForLines } from './utils'
 
@@ -15,7 +17,11 @@ export interface SessionViewState {
   showThinking: boolean
   showTools: boolean
   renderedTurns: number
+  showingAll: boolean
   branchId?: string
+  followingDefaultBranch: boolean
+  openItemIds: string[]
+  fullOutputItemIds: string[]
 }
 
 export interface MountSessionViewOptions {
@@ -26,6 +32,7 @@ export interface MountSessionViewOptions {
   initialState?: Partial<SessionViewState>
   renderMarkdown: (md: string) => string
   highlightCode: (code: string, lang?: string) => string
+  onBeforeRender?: () => void
   onReparseBranch?: (branchId: string) => Session | null
   onOpenSiblingFile?: (filename: string) => Promise<void>
   onTurnsRendered?: () => void
@@ -40,8 +47,29 @@ export interface SessionViewController {
   destroy(): void
 }
 
-function defaultRenderedTurns(totalTurns: number): number {
-  return totalTurns > PAGINATION_TRIGGER_TURNS ? DEFAULT_PAGE_SIZE : totalTurns
+function resolveRenderedTurns(
+  totalTurns: number,
+  prev?: { renderedTurns?: number; showingAll?: boolean },
+): { renderedTurns: number; showingAll: boolean } {
+  if (totalTurns <= PAGINATION_TRIGGER_TURNS) {
+    return { renderedTurns: totalTurns, showingAll: true }
+  }
+  if (prev?.showingAll) {
+    return { renderedTurns: totalTurns, showingAll: true }
+  }
+  if (typeof prev?.renderedTurns === 'number' && prev.renderedTurns > 0) {
+    const clamped = Math.min(totalTurns, Math.max(DEFAULT_PAGE_SIZE, prev.renderedTurns))
+    return { renderedTurns: clamped, showingAll: clamped >= totalTurns }
+  }
+  return { renderedTurns: DEFAULT_PAGE_SIZE, showingAll: false }
+}
+
+function isDefaultBranchId(session: Session, branchId?: string): boolean {
+  const branches = session.meta.branches
+  if (!branches || branches.length <= 1) return true
+  if (!branchId) return true
+  if (branchId === 'all') return false
+  return Boolean(branches.find((b) => b.id === branchId)?.isDefault)
 }
 
 function buildItemIndex(session: Session): Map<string, TraceItem> {
@@ -59,12 +87,19 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
   let currentSession = options.session
   let itemMap = buildItemIndex(currentSession)
 
-  const state: SessionViewState = {
+  const initialPagination = resolveRenderedTurns(currentSession.turns.length, options.initialState)
+  const initialBranchId = options.initialState?.branchId ?? currentSession.meta.activeBranchId
+  const openItemIds = new Set<string>(options.initialState?.openItemIds ?? [])
+  const fullOutputItemIds = new Set<string>(options.initialState?.fullOutputItemIds ?? [])
+
+  const state = {
     showThinking: options.initialState?.showThinking ?? true,
     showTools: options.initialState?.showTools ?? true,
-    renderedTurns:
-      options.initialState?.renderedTurns ?? defaultRenderedTurns(currentSession.turns.length),
-    branchId: options.initialState?.branchId ?? currentSession.meta.activeBranchId,
+    renderedTurns: initialPagination.renderedTurns,
+    showingAll: initialPagination.showingAll,
+    branchId: initialBranchId,
+    followingDefaultBranch:
+      options.initialState?.followingDefaultBranch ?? isDefaultBranchId(currentSession, initialBranchId),
   }
 
   function canLoadFullTranscript(): boolean {
@@ -74,8 +109,8 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
     return /^transcript\.jsonl$/i.test(options.filename ?? '')
   }
 
-  function hydrateDetails(detailsEl: HTMLDetailsElement): void {
-    if (detailsEl.dataset.lazy !== 'true') return
+  function hydrateDetails(detailsEl: HTMLDetailsElement, forceFullOutput = false): void {
+    if (!forceFullOutput && detailsEl.dataset.lazy !== 'true') return
     const itemId = detailsEl.dataset.itemId
     if (!itemId) return
     const item = itemMap.get(itemId)
@@ -84,12 +119,25 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
     if (!bodyEl) return
     bodyEl.innerHTML = renderItemDetailHtml(item, {
       mode: 'view',
+      fullOutput: forceFullOutput || fullOutputItemIds.has(itemId),
       highlightCode: options.highlightCode,
     })
     detailsEl.dataset.lazy = 'false'
   }
 
+  function restoreOpenCards(root: ParentNode = container): void {
+    if (openItemIds.size === 0) return
+    root.querySelectorAll<HTMLDetailsElement>('.mdr-jsonl-card').forEach((details) => {
+      const itemId = details.dataset.itemId
+      if (itemId && openItemIds.has(itemId)) {
+        hydrateDetails(details)
+        details.open = true
+      }
+    })
+  }
+
   function render(notifyAfter = true): void {
+    options.onBeforeRender?.()
     const maxTurns =
       currentSession.turns.length > state.renderedTurns ? state.renderedTurns : undefined
 
@@ -104,9 +152,52 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
       canLoadFullTranscript: canLoadFullTranscript(),
     })
 
+    restoreOpenCards()
+
     if (notifyAfter) {
       options.onAfterRender?.()
     }
+  }
+
+  function appendTurns(fromCount: number, toCount: number): void {
+    const turnsEl = container.querySelector<HTMLElement>('.mdr-jsonl-turns')
+    const sessionEl = container.querySelector<HTMLElement>('.mdr-jsonl-session')
+    if (!turnsEl || !sessionEl) {
+      render(false)
+      options.onTurnsRendered?.()
+      return
+    }
+
+    const slice = currentSession.turns.slice(fromCount, toCount)
+    if (slice.length > 0) {
+      const html = renderTurnsHtml(slice, {
+        mode: 'view',
+        showThinking: state.showThinking,
+        showTools: state.showTools,
+        lazyDetails: true,
+        renderMarkdown: options.renderMarkdown,
+        highlightCode: options.highlightCode,
+        canLoadFullTranscript: canLoadFullTranscript(),
+      })
+      turnsEl.insertAdjacentHTML('beforeend', html)
+      if (openItemIds.size > 0) {
+        restoreOpenCards(turnsEl)
+      }
+    }
+
+    const existingPagination = sessionEl.querySelector<HTMLElement>(':scope > .mdr-jsonl-pagination')
+    const nextPaginationHtml = renderPaginationHtml(toCount, currentSession.turns.length, 'view')
+    if (nextPaginationHtml) {
+      if (existingPagination) {
+        existingPagination.outerHTML = nextPaginationHtml
+      } else {
+        sessionEl.insertAdjacentHTML('beforeend', nextPaginationHtml)
+      }
+    } else {
+      existingPagination?.remove()
+    }
+
+    options.onTurnsRendered?.()
   }
 
   function toggleRawDrawer(btn: HTMLButtonElement): void {
@@ -144,8 +235,14 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
 
   const handleToggle = (event: Event) => {
     const target = event.target
-    if (target instanceof HTMLDetailsElement && target.open && target.classList.contains('mdr-jsonl-card')) {
-      hydrateDetails(target)
+    if (target instanceof HTMLDetailsElement && target.classList.contains('mdr-jsonl-card')) {
+      const itemId = target.dataset.itemId
+      if (target.open) {
+        if (itemId) openItemIds.add(itemId)
+        hydrateDetails(target)
+      } else {
+        if (itemId) openItemIds.delete(itemId)
+      }
     }
   }
 
@@ -181,10 +278,12 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
     const expandOutputBtn = target.closest<HTMLButtonElement>('.mdr-jsonl-expand-output')
     if (expandOutputBtn && container.contains(expandOutputBtn)) {
       event.preventDefault()
+      event.stopPropagation()
       const itemId = expandOutputBtn.dataset.itemId
       const item = itemId ? itemMap.get(itemId) : undefined
       const bodyEl = expandOutputBtn.closest<HTMLElement>('.mdr-jsonl-card-body')
       if (item && bodyEl) {
+        fullOutputItemIds.add(item.id)
         bodyEl.innerHTML = renderItemDetailHtml(item, {
           mode: 'view',
           fullOutput: true,
@@ -199,10 +298,12 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
       const kind = filterBtn.dataset.filter
       if (kind === 'thinking') {
         state.showThinking = !state.showThinking
-        render()
+        render(false)
+        options.onTurnsRendered?.()
       } else if (kind === 'tools') {
         state.showTools = !state.showTools
-        render()
+        render(false)
+        options.onTurnsRendered?.()
       }
       return
     }
@@ -212,21 +313,26 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
       const action = actionBtn.dataset.action
       if (action === 'expand-all') {
         container.querySelectorAll<HTMLDetailsElement>('.mdr-jsonl-card').forEach((details) => {
+          const itemId = details.dataset.itemId
+          if (itemId) openItemIds.add(itemId)
           hydrateDetails(details)
           details.open = true
         })
       } else if (action === 'collapse-all') {
+        openItemIds.clear()
         container.querySelectorAll<HTMLDetailsElement>('.mdr-jsonl-card').forEach((details) => {
           details.open = false
         })
       } else if (action === 'load-more') {
+        const prevCount = state.renderedTurns
         state.renderedTurns = Math.min(currentSession.turns.length, state.renderedTurns + DEFAULT_PAGE_SIZE)
-        render(false)
-        options.onTurnsRendered?.()
+        state.showingAll = state.renderedTurns >= currentSession.turns.length
+        appendTurns(prevCount, state.renderedTurns)
       } else if (action === 'load-all') {
+        const prevCount = state.renderedTurns
         state.renderedTurns = currentSession.turns.length
-        render(false)
-        options.onTurnsRendered?.()
+        state.showingAll = true
+        appendTurns(prevCount, state.renderedTurns)
       } else if (action === 'load-full-transcript') {
         void options.onOpenSiblingFile?.('transcript_full.jsonl')
       }
@@ -243,7 +349,12 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
     currentSession = reparsed
     itemMap = buildItemIndex(currentSession)
     state.branchId = nextBranchId
-    state.renderedTurns = defaultRenderedTurns(currentSession.turns.length)
+    state.followingDefaultBranch = isDefaultBranchId(currentSession, nextBranchId)
+    openItemIds.clear()
+    fullOutputItemIds.clear()
+    const nextPagination = resolveRenderedTurns(currentSession.turns.length)
+    state.renderedTurns = nextPagination.renderedTurns
+    state.showingAll = nextPagination.showingAll
     render(true)
   }
 
@@ -257,30 +368,36 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
     getSession() {
       return currentSession
     },
-    getState() {
-      return { ...state }
+    getState(): SessionViewState {
+      return {
+        ...state,
+        openItemIds: Array.from(openItemIds),
+        fullOutputItemIds: Array.from(fullOutputItemIds),
+      }
     },
     ensureTurnRendered(turnIndex: number) {
-      if (turnIndex > state.renderedTurns) {
+      const pos = currentSession.turns.findIndex((t) => t.index === turnIndex)
+      const neededCount = pos >= 0 ? pos + 1 : turnIndex
+      if (neededCount > state.renderedTurns) {
+        const prevCount = state.renderedTurns
         state.renderedTurns = Math.min(
           currentSession.turns.length,
-          Math.max(turnIndex, state.renderedTurns + DEFAULT_PAGE_SIZE),
+          Math.max(neededCount, state.renderedTurns + DEFAULT_PAGE_SIZE),
         )
-        render(false)
-        options.onTurnsRendered?.()
+        state.showingAll = state.renderedTurns >= currentSession.turns.length
+        appendTurns(prevCount, state.renderedTurns)
       }
       return container.querySelector<HTMLElement>(`.mdr-jsonl-turn[data-turn-index="${turnIndex}"]`)
     },
     update(nextSession: Session, _nextRawText: string) {
-      const wasShowingAll = state.renderedTurns >= currentSession.turns.length
       currentSession = nextSession
       itemMap = buildItemIndex(currentSession)
-      if (wasShowingAll && currentSession.turns.length <= PAGINATION_TRIGGER_TURNS) {
-        state.renderedTurns = currentSession.turns.length
-      } else if (wasShowingAll && currentSession.turns.length > PAGINATION_TRIGGER_TURNS) {
-        state.renderedTurns = Math.max(state.renderedTurns, currentSession.turns.length)
-      }
+      const nextPagination = resolveRenderedTurns(currentSession.turns.length, state)
+      state.renderedTurns = nextPagination.renderedTurns
+      state.showingAll = nextPagination.showingAll
+      state.branchId = nextSession.meta.activeBranchId ?? state.branchId
       render(false)
+      options.onTurnsRendered?.()
     },
     destroy() {
       container.removeEventListener('toggle', handleToggle, true)
