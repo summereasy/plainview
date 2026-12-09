@@ -1,0 +1,103 @@
+.mdr-json-txt {
+  min-inline-size: 0;
+  color: var(--mdr-text);
+  border: 1px solid var(--mdr-border);
+  border-radius: 8px;
+}
+
+.mdr-json-txt-toolbar,
+.mdr-json-txt-actions,
+.mdr-json-txt-views {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.mdr-json-txt-toolbar {
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-block-end: 1px solid var(--mdr-border);
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+  background: var(--mdr-side-bg);
+  font-size: 0.8125em;
+}
+
+.mdr-json-txt-meta {
+  color: var(--mdr-text-secondary);
+}
+
+.mdr-json-txt-toolbar button {
+  min-block-size: 28px;
+  min-inline-size: 28px;
+  padding: 0.2em 0.6em;
+  border: 1px solid var(--mdr-border);
+  border-radius: 5px;
+  color: var(--mdr-btn-color);
+  background: var(--mdr-btn-bg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mdr-json-txt-toolbar button:hover {
+  background: var(--mdr-btn-hover);
+}
+
+.mdr-json-txt-toolbar button[aria-pressed='true'] {
+  border-color: var(--mdr-link);
+  background: var(--mdr-primary-soft);
+  font-weight: 600;
+}
+
+.mdr-json-txt-toolbar button:focus-visible {
+  outline: 2px solid var(--mdr-link);
+  outline-offset: 2px;
+}
+
+.mdr-json-txt-copy {
+  position: relative;
+}
+
+.mdr-json-txt-copy-status {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: calc(100% + 0.25rem);
+  inset-inline-end: 0;
+  padding: 0.2em 0.6em;
+  border: 1px solid var(--mdr-border);
+  border-radius: 5px;
+  background: var(--mdr-menu-bg);
+  white-space: nowrap;
+}
+
+.mdr-json-txt-copy-status:empty {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mdr-json-txt-copy-field {
+  position: fixed;
+  inset-block-start: 0;
+  opacity: 0;
+}
+
+.mdr-json-txt .mdr-json-txt-panel {
+  margin: 0;
+  border-radius: 0;
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+  overflow-x: auto;
+  background: var(--hljs-base);
+}
+
+.mdr-json-txt .mdr-json-txt-panel[hidden] {
+  display: none;
+}
+
+.mdr-json-txt .mdr-json-txt-panel[data-json-txt-panel='text'] > code {
+  color: var(--mdr-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
