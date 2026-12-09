@@ -188,6 +188,16 @@ export const agyAdapter: HarnessAdapter = {
     )
   },
 
+  sniffTitle(records) {
+    for (const { obj } of records) {
+      if (obj.type !== 'USER_INPUT') continue
+      const { text } = extractUserRequest(asString(obj.content) ?? '')
+      const title = extractFirstLineSummary(text)
+      if (title) return { title, source: 'first-user' }
+    }
+    return null
+  },
+
   parse(input: ParseInput): Session {
     const { rawLines, records, skippedMalformedLines } = input
 

@@ -24,6 +24,10 @@ import {
 
 const STS_ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool'])
 
+function extractStsSessionTitle(header?: ParsedLine['obj']): string | undefined {
+  return asString(header?.title)?.trim() || asString(header?.name)?.trim() || undefined
+}
+
 function extractStsContent(content: unknown): {
   text: string
   thinkingTexts: string[]
@@ -149,6 +153,20 @@ export const stsAdapter: HarnessAdapter = {
     })
   },
 
+  sniffTitle(records) {
+    for (const { obj } of records) {
+      if (obj.type === 'session') {
+        const title = extractStsSessionTitle(obj)
+        if (title) return { title, source: 'explicit' }
+      }
+      if (obj.type === 'message' && obj.role === 'user') {
+        const title = extractFirstLineSummary(extractStsContent(obj.content).text)
+        if (title) return { title, source: 'first-user' }
+      }
+    }
+    return null
+  },
+
   parse(input: ParseInput): Session {
     const { rawLines, records, skippedMalformedLines } = input
 
@@ -156,7 +174,7 @@ export const stsAdapter: HarnessAdapter = {
     const sessionId = header
       ? asString(header.obj.id) || asString(header.obj.session_id)
       : undefined
-    const title = header ? asString(header.obj.title) || asString(header.obj.name) : undefined
+    const title = extractStsSessionTitle(header?.obj)
     let model = header ? asString(header.obj.model) : undefined
     const cwd = header ? asString(header.obj.cwd) : undefined
     let startedAt = header

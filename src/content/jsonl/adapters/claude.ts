@@ -45,6 +45,33 @@ const CLAUDE_DISTINCT_TYPES = new Set([
 
 const CLAUDE_CONVERSATION_TYPES = new Set(['user', 'assistant', 'system'])
 
+interface ClaudeTitles {
+  custom?: string
+  ai?: string
+}
+
+function collectClaudeTitle(obj: ParsedLine['obj'], titles: ClaudeTitles): boolean {
+  if (obj.type === 'custom-title') {
+    titles.custom = asString(obj.customTitle)?.trim() || asString(obj.title)?.trim() || titles.custom
+    return true
+  }
+  if (obj.type === 'ai-title') {
+    titles.ai = asString(obj.aiTitle)?.trim() || asString(obj.title)?.trim() || titles.ai
+    return true
+  }
+  return false
+}
+
+function extractClaudeUserText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  const texts: string[] = []
+  for (const part of content) {
+    if (isRecord(part) && part.type === 'text' && typeof part.text === 'string') texts.push(part.text)
+  }
+  return texts.join('\n')
+}
+
 function extractImageBlock(block: Record<string, unknown>): MediaAttachment | null {
   if (block.type !== 'image') return null
   if (isRecord(block.source)) {
@@ -210,12 +237,25 @@ export const claudeAdapter: HarnessAdapter = {
     })
   },
 
+  sniffTitle(records) {
+    const titles: ClaudeTitles = {}
+    let firstUser = ''
+    for (const { obj } of records) {
+      if (collectClaudeTitle(obj, titles)) continue
+      if (!firstUser && obj.type === 'user' && obj.isMeta !== true && isRecord(obj.message)) {
+        firstUser = extractFirstLineSummary(extractClaudeUserText(obj.message.content))
+      }
+    }
+    const title = titles.custom ?? titles.ai
+    if (title) return { title, source: 'explicit' }
+    return firstUser ? { title: firstUser, source: 'first-user' } : null
+  },
+
   parse(input: ParseInput): Session {
     const { rawLines, records, skippedMalformedLines } = input
 
     let sessionId: string | undefined
-    let aiTitle: string | undefined
-    let customTitle: string | undefined
+    const titles: ClaudeTitles = {}
     let model: string | undefined
     let cwd: string | undefined
     let startedAt: string | undefined
@@ -266,15 +306,7 @@ export const claudeAdapter: HarnessAdapter = {
         continue
       }
 
-      if (recType === 'ai-title') {
-        aiTitle = asString(obj.aiTitle) || asString(obj.title) || aiTitle
-        continue
-      }
-
-      if (recType === 'custom-title') {
-        customTitle = asString(obj.customTitle) || asString(obj.title) || customTitle
-        continue
-      }
+      if (collectClaudeTitle(obj, titles)) continue
 
       if (recType === 'cost-state') {
         const usd = asNumber(obj.totalCostUSD) ?? asNumber(obj.totalCostUsd)
@@ -363,7 +395,6 @@ export const claudeAdapter: HarnessAdapter = {
         }
 
         if (Array.isArray(content)) {
-          const userTexts: string[] = []
           const userMedia: MediaAttachment[] = []
 
           for (const part of content) {
@@ -403,15 +434,13 @@ export const claudeAdapter: HarnessAdapter = {
                   sourceLines: [lineNumber],
                 })
               }
-            } else if (part.type === 'text' && typeof part.text === 'string') {
-              userTexts.push(part.text)
             } else if (part.type === 'image') {
               const img = extractImageBlock(part)
               if (img) userMedia.push(img)
             }
           }
 
-          const joinedText = userTexts.join('\n')
+          const joinedText = extractClaudeUserText(content)
           if (joinedText.trim() || userMedia.length > 0) {
             const index = turns.length + 1
             const summary =
@@ -580,7 +609,7 @@ export const claudeAdapter: HarnessAdapter = {
         harness: 'claude',
         harnessLabel: 'Claude Code',
         sessionId,
-        title: customTitle ?? aiTitle,
+        title: titles.custom ?? titles.ai,
         model,
         cwd,
         startedAt,

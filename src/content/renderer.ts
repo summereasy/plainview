@@ -18,7 +18,6 @@ import mMultimdTable from 'markdown-it-multimd-table'
 import { getByteLength } from './jsonl/utils'
 
 const HIGHLIGHT_MAX_BYTES = 50 * 1024
-const MAX_TABLE_INPUT_LENGTH = 64 * 1024
 const MAX_TABLE_PIPE_LINES = 200
 
 function escapeHtml(str: string): string {
@@ -195,12 +194,11 @@ export function createMarkdownRenderer(options?: RenderOptions): (code: string) 
 }
 
 function shouldSkipTables(code: string): boolean {
-  if (code.length > MAX_TABLE_INPUT_LENGTH) return true
-
-  // 无分隔行的日志可能被反复当作表头扫描。只计算含竖线的行数。
+  // 连续含竖线的日志可能被表格插件反复当作表头扫描。
   let pipeLines = 0
-  for (const _ of code.matchAll(/^[^|\r\n]*\|/gm)) {
-    if (++pipeLines > MAX_TABLE_PIPE_LINES) return true
+  for (const [line] of code.matchAll(/[^\r\n]*(?:\r\n?|\n|$)/g)) {
+    pipeLines = line.includes('|') ? pipeLines + 1 : 0
+    if (pipeLines > MAX_TABLE_PIPE_LINES) return true
   }
   return false
 }

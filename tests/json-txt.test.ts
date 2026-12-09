@@ -83,6 +83,17 @@ describe('tryRenderJsonTxt', () => {
     expect(result?.html).toContain('data-json-txt-panel="text" hidden')
   })
 
+  test.each([
+    ['两个单行文本块', ['第一块', '第二块']],
+    ['只有回车符的文本块', ['只有\r回车']],
+  ] as const)('%s默认展示 JSON', (_, texts) => {
+    const blocks = texts.map((text) => ({ type: 'text', text }))
+    const result = tryRenderJsonTxt(JSON.stringify(blocks), { highlightCode })
+
+    expect(result?.html).toMatch(/aria-pressed="true">Formatted JSON<\/button>/)
+    expect(result?.html).toContain('data-json-txt-panel="text" hidden')
+  })
+
   test.each(['[]', '[{"type":"image"}]', '[{"type":"text","text":42}]', '[{"type":"text","text":"保留"},42]'])(
     '保持非 tool_result 数组为单视图：%s', (raw) => {
       expect(tryRenderJsonTxt(raw, { highlightCode })?.html).not.toContain('Text Content')

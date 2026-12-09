@@ -40,15 +40,15 @@ function formatJson(raw: string): string {
 
 function extractToolResultText(blocks: unknown[]): { text: string; multiline: boolean } | null {
   const parts: string[] = []
-  let textBlocks = 0
+  let hasText = false
   let multiline = false
 
   for (const block of blocks) {
     if (!isRecord(block)) return null
     if (block.type === 'text' && typeof block.text === 'string') {
       parts.push(block.text)
-      textBlocks += 1
-      multiline ||= /[\r\n]/.test(block.text)
+      hasText = true
+      multiline ||= block.text.includes('\n')
     } else if (block.type === 'image') {
       parts.push('[Image]')
     } else {
@@ -56,7 +56,7 @@ function extractToolResultText(blocks: unknown[]): { text: string; multiline: bo
     }
   }
 
-  return textBlocks ? { text: parts.join('\n\n'), multiline: multiline || textBlocks > 1 } : null
+  return hasText ? { text: parts.join('\n\n'), multiline } : null
 }
 
 /** 由调用方在确认当前文件为 .txt 后调用。 */

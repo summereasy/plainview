@@ -19,7 +19,7 @@ export interface SessionViewState {
   branchId?: string
   followingDefaultBranch: boolean
   openItemIds: string[]
-  fullOutputItemIds: string[]
+  expandedItemIds: string[]
 }
 
 export interface MountSessionViewOptions {
@@ -82,7 +82,7 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
   const initialPagination = resolveRenderedTurns(currentSession, options.initialState)
   const initialBranchId = options.initialState?.branchId ?? currentSession.meta.activeBranchId
   const openItemIds = new Set<string>(options.initialState?.openItemIds ?? [])
-  const fullOutputItemIds = new Set<string>(options.initialState?.fullOutputItemIds ?? [])
+  const expandedItemIds = new Set<string>(options.initialState?.expandedItemIds ?? [])
 
   const state = {
     showThinking: options.initialState?.showThinking ?? true,
@@ -109,7 +109,7 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
     if (!bodyEl) return
     bodyEl.innerHTML = renderItemDetailHtml(item, {
       mode: 'view',
-      fullOutput: forceFullOutput || fullOutputItemIds.has(itemId),
+      fullOutput: forceFullOutput || expandedItemIds.has(itemId),
       highlightCode: options.highlightCode,
     })
     detailsEl.dataset.lazy = 'false'
@@ -132,7 +132,7 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
       showThinking: state.showThinking,
       showTools: state.showTools,
       lazyDetails: true,
-      fullOutputItemIds,
+      expandedItemIds,
       renderMarkdown: options.renderMarkdown,
       highlightCode: options.highlightCode,
       fullSessionFile: getFullSessionFile(),
@@ -270,7 +270,7 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
       if (item?.kind === 'user' || item?.kind === 'assistant') {
         const message = expandOutputBtn.closest<HTMLElement>('.mdr-jsonl-markdown')
         if (message) {
-          fullOutputItemIds.add(item.id)
+          expandedItemIds.add(item.id)
           message.innerHTML = renderMessageBodyHtml(item, turnRenderOptions())
           message.tabIndex = -1
           message.focus({ preventScroll: true })
@@ -281,7 +281,7 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
 
       const bodyEl = expandOutputBtn.closest<HTMLElement>('.mdr-jsonl-card-body')
       if (item && bodyEl) {
-        fullOutputItemIds.add(item.id)
+        expandedItemIds.add(item.id)
         bodyEl.innerHTML = renderItemDetailHtml(item, {
           mode: 'view',
           fullOutput: true,
@@ -354,7 +354,7 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
     state.branchId = nextBranchId
     state.followingDefaultBranch = isDefaultBranchId(currentSession, nextBranchId)
     openItemIds.clear()
-    fullOutputItemIds.clear()
+    expandedItemIds.clear()
     const { showThinking, showTools } = state
     const nextPagination = resolveRenderedTurns(currentSession, { showThinking, showTools })
     state.renderedTurns = nextPagination.renderedTurns
@@ -392,7 +392,7 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
       return {
         ...state,
         openItemIds: Array.from(openItemIds),
-        fullOutputItemIds: Array.from(fullOutputItemIds),
+        expandedItemIds: Array.from(expandedItemIds),
       }
     },
     ensureTurnRendered(turnIndex: number) {

@@ -35,6 +35,20 @@ function makeSession(...itemsByTurn: TraceItem[][]): Session {
 }
 
 describe('renderSessionHtml — safety, modes, filters & pagination', () => {
+  test('保留长 Markdown 文档中的多个普通表格', () => {
+    const table = '| Name | Size |\n| --- | --- |\n| Log | 42 |'
+    const renderMarkdown = makeSafeMdRenderer()
+    const doc = `${table}\n\n${'正文段落，包含可正常渲染的 Markdown。\n\n'.repeat(4000)}${table}`
+    expect(new TextEncoder().encode(doc).length).toBeGreaterThan(65_536)
+    expect(renderMarkdown(doc).match(/<table>/g)).toHaveLength(2)
+  })
+
+  test('数百行分散的竖线不会禁用表格', () => {
+    const table = '| Name | Size |\n| --- | --- |\n| Log | 42 |'
+    const doc = '路径 A | 路径 B\r\n\r\n'.repeat(300) + table
+    expect(makeSafeMdRenderer()(doc)).toContain('<table>')
+  })
+
   test('escapes large Markdown code fences without syntax highlighting', () => {
     const renderMarkdown = makeSafeMdRenderer()
     const fence = (code: string) => '~~~js\n' + code + '\n~~~'
@@ -56,7 +70,7 @@ describe('renderSessionHtml — safety, modes, filters & pagination', () => {
       {
         kind: 'user',
         id: 'u1',
-        text: '# Trace\n\n' + 'info | parsing data\n'.repeat(3000) + '\n<script>log</script>\n\n' + table,
+        text: '# Trace\n\n' + 'info | parsing data\r\n'.repeat(3000) + '\n<script>log</script>\n\n' + table,
         sourceLines: [],
       },
       {
@@ -92,7 +106,7 @@ describe('renderSessionHtml — safety, modes, filters & pagination', () => {
     const expanded = renderSessionHtml(session, {
       mode: 'view',
       renderMarkdown,
-      fullOutputItemIds: new Set([user.id]),
+      expandedItemIds: new Set([user.id]),
     })
     expect(expanded.match(/Show full content/g)).toHaveLength(1)
     expect(expanded.match(/<strong>正文末尾<\/strong>/g)).toHaveLength(1)

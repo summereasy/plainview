@@ -1,4 +1,4 @@
-import type { HarnessId } from '../content/jsonl/types'
+export type HarnessId = 'pi' | 'codex' | 'agy' | 'claude' | 'sts'
 
 // Default markdown plugin list
 export const MD_PLUGINS = [

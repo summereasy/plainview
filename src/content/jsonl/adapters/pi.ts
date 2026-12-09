@@ -40,6 +40,10 @@ const PI_DISTINCT_ENTRY_TYPES = new Set([
   'custom_message',
 ])
 
+function extractPiSessionName(obj: ParsedLine['obj']): string | undefined {
+  return asString(obj.name)?.trim() || undefined
+}
+
 function extractPiContent(content: unknown): { text: string; media: MediaAttachment[] } {
   if (typeof content === 'string') {
     return { text: content, media: [] }
@@ -147,6 +151,19 @@ export const piAdapter: HarnessAdapter = {
     })
   },
 
+  sniffTitle(records) {
+    let title: string | undefined
+    let firstUser = ''
+    for (const { obj } of records) {
+      if (obj.type === 'session_info') title = extractPiSessionName(obj) ?? title
+      if (!firstUser && obj.type === 'message' && isRecord(obj.message) && obj.message.role === 'user') {
+        firstUser = extractFirstLineSummary(extractPiContent(obj.message.content).text)
+      }
+    }
+    if (title) return { title, source: 'explicit' }
+    return firstUser ? { title: firstUser, source: 'first-user' } : null
+  },
+
   parse(input: ParseInput): Session {
     const { rawLines, records, skippedMalformedLines, options } = input
     const header = records.find((r) => r.obj.type === 'session')
@@ -252,8 +269,7 @@ export const piAdapter: HarnessAdapter = {
       if (!recType) continue
 
       if (recType === 'session_info') {
-        const name = asString(obj.name)
-        if (name) title = name
+        title = extractPiSessionName(obj) ?? title
         continue
       }
 

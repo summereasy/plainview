@@ -1,4 +1,6 @@
-export type HarnessId = 'pi' | 'codex' | 'agy' | 'claude' | 'sts'
+import type { HarnessId } from '../../shared/types'
+
+export type { HarnessId } from '../../shared/types'
 
 export interface MediaAttachment {
   kind: 'image'
@@ -152,10 +154,16 @@ export interface ParseInput {
   options: ParseOptions
 }
 
+export interface SniffedTitle {
+  title: string
+  source: 'explicit' | 'first-user'
+}
+
 export interface HarnessAdapter {
   readonly id: HarnessId
   readonly label: string
   detect(sampleRecords: ParsedLine[]): boolean
+  sniffTitle(records: Iterable<ParsedLine>): SniffedTitle | null
   parse(input: ParseInput): Session
 }
 
@@ -173,7 +181,7 @@ export interface RenderSessionOptions {
   maxTurns?: number // pagination slice (e.g. 50 for >80 turns in view; undefined in export)
   lazyDetails?: boolean // true in view mode; false in export mode
   expandThresholdBytes?: number // default 50 * 1024 (50 KB)
-  fullOutputItemIds?: ReadonlySet<string>
+  expandedItemIds?: ReadonlySet<string>
   renderMarkdown: (md: string) => string
   highlightCode?: (code: string, lang?: string) => string
   fullSessionFile?: string // Optional override for sibling full-session filename (defaults to session.meta.fullSessionFile)

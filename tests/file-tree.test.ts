@@ -1,7 +1,9 @@
-import { expect, test } from 'bun:test'
+import { expect, mock, test } from 'bun:test'
+import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { parseDirectoryListing, sortFileTreeEntries } from '../src/content/file-tree'
-import { getCachedSessionTitle, SidebarStore } from '../src/content/sidebar-store'
+import { DEFAULT_HEAD_BYTES, findSessionFile, getCachedSessionTitle, SidebarStore } from '../src/content/sidebar-store'
+import type { FileTreeEntry } from '../src/content/file-tree'
 import type { StorageData } from '../src/shared/types'
 
 const directory = 'file:///workspace/'
@@ -12,10 +14,16 @@ function memoryStorage(initial: StorageData = {}) {
     async get(key: keyof StorageData): Promise<StorageData> {
       return structuredClone({ [key]: data[key] })
     },
-    async set(values: Partial<StorageData>): Promise<void> {
+    set: mock(async (values: Partial<StorageData>): Promise<void> => {
       Object.assign(data, structuredClone(values))
-    },
+    }),
   }
+}
+
+async function bundleContentScript(filename: string): Promise<string> {
+  const path = fileURLToPath(new URL(`../src/content/${filename}`, import.meta.url))
+  const { outputs } = await Bun.build({ entrypoints: [path] })
+  return (await outputs[0].text()).replace(/^export \{[^}]*\};?$/m, '')
 }
 
 test('从 Chromium 目录行读取文件大小和修改时间', () => {
@@ -83,6 +91,21 @@ test('按 URL、修改时间与大小命中标题缓存，保留同一版本的�
   expect(getCachedSessionTitle(await store.getSessionTitleCache(), changed)?.title).toBe('New first user')
 })
 
+test('标题回填复用已加载的目录元信息，自动刷新可直接跳过目录读取', async () => {
+  const file: FileTreeEntry = { type: 'file', name: 'session.jsonl', url: directory + 'session.jsonl', mtime: 12, sizeBytes: 34 }
+  const listedFiles = new Map([[file.url, file]])
+  const readDirectory = mock(async () => [file])
+
+  expect(await findSessionFile(`${file.url}#turn-2`, listedFiles, readDirectory)).toEqual(file)
+  expect(readDirectory).not.toHaveBeenCalled()
+
+  listedFiles.clear()
+  expect(await findSessionFile(file.url, listedFiles)).toEqual({ url: file.url })
+  expect(await findSessionFile(file.url, listedFiles, readDirectory)).toEqual(file)
+  expect(readDirectory).toHaveBeenCalledTimes(1)
+  expect(await findSessionFile(file.url, listedFiles)).toEqual(file)
+})
+
 test('缓存上限为 500 条，优先淘汰最久未用的标题', async () => {
   const sessionTitleCache = Object.fromEntries(Array.from({ length: 500 }, (_, index) => [
     directory + index + '.jsonl',
@@ -101,6 +124,38 @@ test('缓存上限为 500 条，优先淘汰最久未用的标题', async () => 
   expect(getCachedSessionTitle(cache, recent)?.title).toBe('0')
   expect(getCachedSessionTitle(cache, oldest)).toBeUndefined()
   expect(getCachedSessionTitle(cache, added)?.title).toBe('New')
+})
+
+test('文件版本与标题字段相同的回填复用缓存，不写入存储', async () => {
+  const storage = memoryStorage()
+  const store = new SidebarStore(storage)
+  const file = { url: directory + 'session.jsonl', mtime: 12, sizeBytes: 34 }
+  const title = { title: 'A session', source: 'explicit' as const, harness: 'claude' as const }
+  const saved = await store.setSessionTitle(file, title)
+
+  expect(await store.setSessionTitle({ ...file, url: `${file.url}#turn-2` }, { ...title })).toEqual(saved)
+  expect(await store.setSessionTitle(file, { title: 'Older preview', source: 'first-user' })).toEqual(saved)
+  expect(storage.set).toHaveBeenCalledTimes(1)
+
+  await store.setSessionTitle(file, { ...title, harness: 'pi' })
+  await store.setSessionTitle({ ...file, sizeBytes: 35 }, { ...title, harness: 'pi' })
+  expect(storage.set).toHaveBeenCalledTimes(3)
+})
+
+test('收藏取得缓存标题，完整会话回填后持久更新标题并保留收藏时间', async () => {
+  const storage = memoryStorage()
+  const store = new SidebarStore(storage)
+  const file = { url: directory + 'session.jsonl', name: 'session.jsonl', mtime: 12, sizeBytes: 34 }
+  await store.setSessionTitle(file, { title: 'First question', source: 'first-user', harness: 'claude' })
+  const star = await store.starFile(file)
+  expect(star).toEqual({ url: file.url, name: file.name, title: 'First question', starredAt: expect.any(Number) })
+
+  const explicit = { title: 'Renamed session', source: 'explicit' as const, harness: 'claude' as const }
+  await store.setSessionTitle(file, explicit)
+  await store.setSessionTitle(file, { title: 'Late preview', source: 'first-user' })
+  await store.setSessionTitle(file, explicit)
+  expect(storage.set).toHaveBeenCalledTimes(3)
+  expect(await new SidebarStore(storage).listStarredFiles()).toEqual([{ ...star, title: 'Renamed session' }])
 })
 
 test('排序和跨目录星标可持久化，并发收藏不会互相覆盖', async () => {
@@ -124,8 +179,7 @@ test('排序和跨目录星标可持久化，并发收藏不会互相覆盖', as
 })
 
 test('iframe 读头在字节上限取消流并正确解码跨块的 UTF-8', async () => {
-  const source = await Bun.file(new URL('../src/content/file-fetch-frame.ts', import.meta.url)).text()
-  const script = new Bun.Transpiler({ loader: 'ts' }).transformSync(source)
+  const script = await bundleContentScript('file-fetch-frame.ts')
   const replies: unknown[] = []
   const parent = { postMessage: (message: unknown) => replies.push(message) }
   const frame = new EventTarget()
@@ -139,7 +193,7 @@ test('iframe 读头在字节上限取消流并正确解码跨块的 UTF-8', asyn
     },
     cancel() { canceled = true },
   })
-  runInNewContext(script.replace(/export\s*\{\s*\};?/, ''), {
+  runInNewContext(script, {
     window: frame, TextDecoder, TextEncoder, fetch: async () => new Response(body),
   })
 
@@ -158,8 +212,7 @@ test('iframe 读头在字节上限取消流并正确解码跨块的 UTF-8', asyn
 })
 
 test('内容脚本读头失败时不请求 Service Worker，普通文本仍保留回退', async () => {
-  const source = await Bun.file(new URL('../src/content/local-file.ts', import.meta.url)).text()
-  const script = new Bun.Transpiler({ loader: 'ts' }).transformSync(source)
+  const script = await bundleContentScript('local-file.ts')
   const page = new EventTarget()
   Object.assign(page, { setTimeout, clearTimeout })
   const requests: Array<{ channel: string; id: number; mode: string; maxBytes?: number }> = []
@@ -173,7 +226,7 @@ test('内容脚本读头失败时不请求 Service Worker，普通文本仍保�
   function send(data: object) {
     page.dispatchEvent(Object.assign(new Event('message'), { source: contentWindow, data }))
   }
-  const api = runInNewContext(script.replace(/^export /gm, '') + '\n({ readLocalHead, readLocalText })', {
+  const api = runInNewContext(script + '\n({ readLocalHead, readLocalText })', {
     window: page,
     document: {
       createElement: () => ({ contentWindow, setAttribute() {} }),
@@ -194,9 +247,10 @@ test('内容脚本读头失败时不请求 Service Worker，普通文本仍保�
 
   const url = directory + 'test.jsonl'
   expect(await api.readLocalHead(url, 123)).toBeUndefined()
+  expect(await api.readLocalHead(url)).toBeUndefined()
   expect(backgroundReads).toBe(0)
   expect(await api.readLocalText(url, 'readFile')).toBe('Background fallback')
   expect(requests.map(({ mode, maxBytes }) => ({ mode, maxBytes }))).toEqual([
-    { mode: 'head', maxBytes: 123 }, { mode: 'text' },
+    { mode: 'head', maxBytes: 123 }, { mode: 'head', maxBytes: DEFAULT_HEAD_BYTES }, { mode: 'text' },
   ])
 })

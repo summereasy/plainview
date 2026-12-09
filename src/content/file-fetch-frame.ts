@@ -12,9 +12,9 @@
 //        加载完成后先发一条 { channel, type: 'ready' } 通知对端。
 
 import type { FrameRequest, FrameResponse, LocalFileHead } from './local-file'
+import { DEFAULT_HEAD_BYTES } from './sidebar-store'
 
 const CHANNEL = 'md-reader:local-file'
-const DEFAULT_HEAD_BYTES = 65_536
 
 function reply(message: FrameResponse): void {
   window.parent.postMessage(message, '*')

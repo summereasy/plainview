@@ -1,6 +1,7 @@
 // Thin content script entry — dynamically loads the heavy renderer
 const SPLASH_ID = 'md-reader-splash'
 const SPLASH_STYLE_ID = 'md-reader-splash-style'
+const SPLASH_FADE_MS = 140
 const RAW_MARKDOWN_CONTENT_TYPES = ['text/plain', 'text/markdown', 'text/x-markdown']
 const RAW_JSONL_CONTENT_TYPES = [
   'text/plain',
@@ -11,12 +12,7 @@ const RAW_JSONL_CONTENT_TYPES = [
   'application/json',
 ]
 
-type SplashTheme = 'light' | 'dark'
-
-interface SplashController {
-  setTheme: (theme: SplashTheme) => void
-  remove: () => void
-}
+type SplashController = NonNullable<Window['__mdReaderSplash']>
 
 function isMarkdownLikePath(): boolean {
   return /\.(md|mdx|mdc|mkd|txt|markdown)$/i.test(location.pathname)
@@ -54,7 +50,7 @@ function isRenderablePage(): boolean {
   return isRenderableTextPage() || isRenderableJsonlPage()
 }
 
-function getPreferredSplashTheme(): SplashTheme {
+function getPreferredSplashTheme(): 'light' | 'dark' {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
@@ -77,6 +73,11 @@ function createSplash(): SplashController | undefined {
       display: grid;
       place-items: center;
       background: #ffffff;
+      transition: opacity ${SPLASH_FADE_MS}ms ease;
+    }
+    #${SPLASH_ID}.is-leaving {
+      opacity: 0;
+      pointer-events: none;
     }
     #${SPLASH_ID}[data-theme="dark"] {
       background: #0d1117;
@@ -108,14 +109,32 @@ function createSplash(): SplashController | undefined {
 
   document.documentElement.append(style, splash)
 
+  let removalTimer: number | undefined
+  function dispose(): void {
+    if (removalTimer !== undefined) window.clearTimeout(removalTimer)
+    splash.removeEventListener('transitionend', onFadeEnd)
+    splash.remove()
+    style.remove()
+    if (window.__mdReaderSplash === controller) delete window.__mdReaderSplash
+  }
+
+  function onFadeEnd(event: TransitionEvent): void {
+    if (event.target === splash && event.propertyName === 'opacity') dispose()
+  }
+
   const controller: SplashController = {
     setTheme(theme) {
       splash.dataset.theme = theme
     },
-    remove() {
-      splash.remove()
-      style.remove()
-      if (window.__mdReaderSplash === controller) delete window.__mdReaderSplash
+    remove(mode = 'fade') {
+      if (mode === 'immediate' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        dispose()
+        return
+      }
+      if (removalTimer !== undefined) return
+      splash.classList.add('is-leaving')
+      splash.addEventListener('transitionend', onFadeEnd)
+      removalTimer = window.setTimeout(dispose, SPLASH_FADE_MS + 20)
     },
   }
   window.__mdReaderSplash = controller
@@ -132,7 +151,7 @@ async function init(): Promise<void> {
   }
 
   if (!isRenderablePage()) {
-    splash?.remove()
+    splash?.remove('immediate')
     return
   }
 
@@ -147,7 +166,7 @@ async function init(): Promise<void> {
   } catch (err) {
     console.error('[md-reader] Failed to load renderer:', err)
   }
-  splash?.remove()
+  splash?.remove('immediate')
 }
 
 void init()

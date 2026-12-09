@@ -1,9 +1,32 @@
 import { expect, test } from 'bun:test'
+import { ADAPTERS, parseJsonlRecords, parseJsonlSession } from '../src/content/jsonl'
 import { extractSessionTitleFromChunk } from '../src/content/session-title'
 
 function jsonl(...records: unknown[]): string {
   return records.map((record) => JSON.stringify(record)).join('\n')
 }
+
+test('五种 Adapter 均可直接从记录流嗅探标题', async () => {
+  const fixtures = {
+    claude: 'claude.jsonl', pi: 'pi.jsonl', codex: 'codex-new.jsonl', agy: 'agy-full.jsonl', sts: 'sts.jsonl',
+  }
+  for (const adapter of ADAPTERS) {
+    const raw = await Bun.file(new URL(`./jsonl/fixtures/${fixtures[adapter.id]}`, import.meta.url)).text()
+    const { records } = parseJsonlRecords(raw)
+    const result = adapter.sniffTitle(records.values())
+    expect(result?.title).toBeTruthy()
+    expect(extractSessionTitleFromChunk(raw)).toEqual({ ...result, harness: adapter.id })
+  }
+})
+
+test('仅含标题的 Claude 会话由同一个 Adapter 识别并解析', () => {
+  const raw = jsonl(
+    { type: 'custom-title', sessionId: 'claude', title: '  Shared title  ' },
+    { type: 'ai-title', sessionId: 'claude', aiTitle: 'Generated title' },
+  )
+  expect(extractSessionTitleFromChunk(raw)).toEqual({ title: 'Shared title', source: 'explicit', harness: 'claude' })
+  expect(parseJsonlSession(raw)?.meta.title).toBe('Shared title')
+})
 
 test('Claude 自定义标题覆盖自动标题及首条用户摘要', () => {
   const user = { type: 'user', sessionId: 'claude', uuid: 'u1', message: { content: 'First question' } }
