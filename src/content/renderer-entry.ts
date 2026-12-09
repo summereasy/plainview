@@ -10,6 +10,7 @@ import {
 } from './renderer'
 import { bindJsonTxtInteractions, tryRenderJsonTxt } from './json-txt'
 import {
+  formatBytes,
   getByteLength,
   mountSessionView,
   parseJsonlSession,
@@ -17,7 +18,7 @@ import {
   type SessionViewController,
 } from './jsonl'
 import { FONT_SIZE_MAP, LIGHT_THEMES, DARK_THEMES, PHONE_WIDTHS, getDefaultData } from '@/shared/types'
-import type { FontSize, StorageData, ColorMode, LightTheme, DarkTheme, ContentWidthMode, DisplayMode, FileTreeSort } from '@/shared/types'
+import type { FontSize, StorageData, ColorMode, LightTheme, DarkTheme, ContentWidthMode, DisplayMode, FileTreeSort, SessionTitleCacheEntry } from '@/shared/types'
 import { getEventBus } from './plugins/event'
 import { CHECKBOX_ICONS } from './plugins/custom-checkbox'
 import blockCopyPlugin from './plugins/block-copy'
@@ -31,8 +32,9 @@ import {
   sortFileTreeEntries,
   type FileTreeEntry,
 } from './file-tree'
-import { sidebarStore } from './sidebar-store'
-import { readLocalDirectoryHtml, readLocalText } from './local-file'
+import { getCachedSessionTitle, sidebarStore } from './sidebar-store'
+import { extractSessionTitleFromChunk } from './session-title'
+import { isLocalFileUrl, readLocalDirectoryHtml, readLocalHead, readLocalText } from './local-file'
 import katexCss from 'katex/dist/katex.min.css?raw'
 import './style.css'
 import './jsonl/styles.css'
@@ -59,6 +61,10 @@ const FILE_TREE_ROOT_STORAGE_KEY = 'fileTreeRootURL'
 const CURRENT_FILE_QUERY_KEY = 'mdReaderFile'
 const KATEX_STYLE_ID = 'md-reader-katex-style'
 const LARGE_JSONL_BYTES = 512 * 1024
+const SESSION_TITLE_FULL_READ_LIMIT = 256 * 1024
+const SESSION_TITLE_HEAD_BYTES = 65_536
+const SESSION_TITLE_SCAN_CONCURRENCY = 3
+type SessionTitle = Pick<SessionTitleCacheEntry, 'title' | 'source' | 'harness'>
 const darkMQL = window.matchMedia('(prefers-color-scheme: dark)')
 type ResolvedTheme = 'light' | 'dark' | 'nordic' | 'claude' | 'catppuccin' | 'tokyo-night' | 'github-dark' | 'everforest' | 'catppuccin-latte' | 'github-light' | 'rose-pine-dawn' | 'everforest-light'
 
@@ -600,7 +606,15 @@ async function init(): Promise<void> {
   let fileTreeSort: FileTreeSort = data.fileTreeSort === 'mtime' ? 'mtime' : 'name'
   const directoryRows = new WeakMap<HTMLElement, Map<FileTreeEntry, HTMLElement>>()
   const directoryLoads = new WeakMap<HTMLElement, Promise<void>>()
+  const directoryReads = new Map<string, Promise<FileTreeEntry[] | undefined>>()
   const listedFiles = new Map<string, FileTreeEntry>()
+  const sessionTitleCache = data.sessionTitleCache ?? {}
+  const sessionRows = new Map<string, HTMLElement>()
+  const starredSessionRows = new Map<string, HTMLElement>()
+  const pendingTitleRows = new Set<HTMLElement>()
+  const activeTitleScans = new Set<string>()
+  let titleScanGeneration = 0
+  let pageHidden = false
   updateSortButton()
   sortButton.addEventListener('click', async () => {
     const previous = fileTreeSort
@@ -642,9 +656,36 @@ async function init(): Promise<void> {
   tocList.className = 'md-reader__toc-list'
   tocTree.appendChild(tocList)
   let sideMode: 'files' | 'toc' = fileTreeRootURL ? 'files' : 'toc'
+  // 视口与滚动区共同裁剪条目，也能覆盖侧边栏滑出窗口的布局。
+  const titleObserver = fileTreeRootURL ? new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting, intersectionRatio } of entries) {
+      const row = target as HTMLElement
+      if (isIntersecting && intersectionRatio >= 0.01) pendingTitleRows.add(row)
+      else pendingTitleRows.delete(row)
+    }
+    runTitleScans()
+  }, { threshold: 0.01 }) : null
   renderSideSwitch()
   if (fileTreeRootURL) {
     renderFileTree(fileTreeRootURL)
+    const sidebarVisibility = new MutationObserver(runTitleScans)
+    sidebarVisibility.observe(BODY, { attributes: true, attributeFilter: ['class'] })
+    sidebarVisibility.observe(HTML, { attributes: true, attributeFilter: [ROOT_DISPLAY_ATTR] })
+    window.addEventListener('resize', runTitleScans)
+    document.addEventListener('visibilitychange', runTitleScans)
+    window.addEventListener('pagehide', () => {
+      pageHidden = true
+      cancelTitleScans()
+    })
+    window.addEventListener('pageshow', ({ persisted }) => {
+      if (!persisted) return
+      pageHidden = false
+      for (const rows of [sessionRows, starredSessionRows]) {
+        for (const [url, row] of rows) {
+          if (isLocalFileUrl(url) && !cachedTitleForRow(sessionFile(url))) titleObserver?.observe(row)
+        }
+      }
+    })
     chrome.storage.local.onChanged.addListener((changes) => {
       if (!changes.starredFiles) return
       starredFiles = changes.starredFiles.newValue ?? {}
@@ -901,6 +942,7 @@ async function init(): Promise<void> {
           if (parsed) {
             updateRaw(res)
             currentSession = parsed
+            void backfillSessionTitle(currentFileURL, parsed)
             sessionController.update(parsed)
             fillVisibleRaw()
             renderToc()
@@ -911,7 +953,10 @@ async function init(): Promise<void> {
           renderCurrentDocument(res, currentFileURL, { preserveSessionState: true })
           fillVisibleRaw()
           renderToc()
-          if (currentSession) window.scrollTo({ left: prevScrollX, top: prevScrollY })
+          if (currentSession) {
+            void backfillSessionTitle(currentFileURL, currentSession)
+            window.scrollTo({ left: prevScrollX, top: prevScrollY })
+          }
         }
       }
       if (data.refresh) {
@@ -1012,6 +1057,7 @@ async function init(): Promise<void> {
 
         if (parsed) {
           currentSession = parsed
+          if (!opts?.preserveSessionState) void backfillSessionTitle(fileUrl, parsed)
           resetMermaidBlocks()
           const sessionMdRender = createMarkdownRenderer({
             config: { html: false },
@@ -1516,21 +1562,22 @@ async function init(): Promise<void> {
     if (!list) return
     await loadAllDirs(list)
     if (q !== fileTreeQuery || starredOnly || !rootFileTree.contains(list)) return
-    const items = list.querySelectorAll<HTMLElement>('.md-reader__file-tree-item')
-    items.forEach((item) => {
-      const isDir = item.classList.contains('md-reader__file-tree-item--directory')
-      if (!isDir) {
-        item.hidden = !matchesFileTreeName(item, q)
-      } else {
-        const hasVisibleChild = Array.from(item.querySelectorAll<HTMLElement>(':scope .md-reader__file-tree-item--file'))
-          .some((child) => matchesFileTreeName(child, q))
-        item.hidden = !matchesFileTreeName(item, q) && !hasVisibleChild
-        if (hasVisibleChild) setDirectoryExpanded(item, true)
-      }
-    })
+    list.querySelectorAll<HTMLElement>('.md-reader__file-tree-item').forEach((item) => filterFileTreeItem(item, q))
   }
 
-  function matchesFileTreeName(item: HTMLElement, query: string): boolean {
+  function filterFileTreeItem(item: HTMLElement, query: string): void {
+    const matches = matchesFileTreeQuery(item, query)
+    if (!item.dataset.dirUrl) {
+      item.hidden = !matches
+      return
+    }
+    const hasMatchingFile = Array.from(item.querySelectorAll<HTMLElement>('.md-reader__file-tree-item--file'))
+      .some((child) => matchesFileTreeQuery(child, query))
+    item.hidden = !matches && !hasMatchingFile
+    if (hasMatchingFile) setDirectoryExpanded(item, true)
+  }
+
+  function matchesFileTreeQuery(item: HTMLElement, query: string): boolean {
     const label = item.querySelector(':scope > button .md-reader__file-tree-name, :scope > .md-reader__file-tree-row .md-reader__file-tree-name')
     return (label?.textContent ?? '').toLowerCase().includes(query)
       || (item.dataset.fileName ?? '').toLowerCase().includes(query)
@@ -1621,8 +1668,10 @@ async function init(): Promise<void> {
   }
 
   function renderFileTree(rootURL: string): void {
+    cancelTitleScans()
     rootFileTree.replaceChildren()
     listedFiles.clear()
+    sessionRows.clear()
     renderStarredFiles()
     const title = document.createElement('div')
     title.className = 'md-reader__file-tree-title md-reader__file-tree-title--clickable'
@@ -1653,17 +1702,37 @@ async function init(): Promise<void> {
     return request
   }
 
+  function readDirectoryEntries(directoryURL: string): Promise<FileTreeEntry[] | undefined> {
+    const pending = directoryReads.get(directoryURL)
+    if (pending) return pending
+    const request = (async () => {
+      try {
+        const html = await readLocalDirectoryHtml(directoryURL)
+        return html ? parseDirectoryListing(html, directoryURL) : undefined
+      } finally {
+        directoryReads.delete(directoryURL)
+      }
+    })()
+    directoryReads.set(directoryURL, request)
+    return request
+  }
+
+  async function readSessionDirectoryMetadata(directoryURL: string): Promise<FileTreeEntry[] | undefined> {
+    const html = await readLocalText(directoryURL, 'readFile', { skipSwFallback: true })
+    return html ? parseDirectoryListing(html, directoryURL) : undefined
+  }
+
   async function populateFileTreeDirectory(directoryURL: string, list: HTMLElement): Promise<void> {
     list.textContent = 'Loading...'
-    const html = await readLocalDirectoryHtml(directoryURL)
+    const listing = await readDirectoryEntries(directoryURL)
     if (!rootFileTree.contains(list)) return
-    if (!html) {
+    if (!listing) {
       list.textContent = 'Unable to load files'
       directoryLoads.delete(list)
       return
     }
 
-    const entries = parseDirectoryListing(html, directoryURL).filter(
+    const entries = listing.filter(
       (entry) => !data.hideDotFiles || !isDotEntry(entry),
     )
     list.innerHTML = ''
@@ -1674,14 +1743,18 @@ async function init(): Promise<void> {
 
     const rows = new Map<FileTreeEntry, HTMLElement>()
     const fragment = document.createDocumentFragment()
+    const cachedFiles: FileTreeEntry[] = []
     for (const entry of sortFileTreeEntries(entries, fileTreeSort)) {
+      const url = normalizeFileURL(entry.url)
+      if (entry.type === 'file') listedFiles.set(url, entry)
       const row = renderFileTreeEntry(entry)
       rows.set(entry, row)
       fragment.append(row)
       if (entry.type === 'file') {
-        const url = normalizeFileURL(entry.url)
-        listedFiles.set(url, entry)
-        if (starredFiles[url]) {
+        if (isJsonlFileURL(url)) {
+          if (getCachedSessionTitle(sessionTitleCache, entry)) cachedFiles.push(entry)
+          if (starredSessionRows.has(url)) refreshSessionTitleRows(url)
+        } else if (starredFiles[url]) {
           const pinnedLink = starredList.querySelector<HTMLAnchorElement>(`[data-file-url="${CSS.escape(url)}"] a`)
           if (pinnedLink) pinnedLink.title = fileTreeTooltip(entry, true)
         }
@@ -1689,6 +1762,7 @@ async function init(): Promise<void> {
     }
     directoryRows.set(list, rows)
     list.append(fragment)
+    if (cachedFiles.length) void sidebarStore.touchSessionTitles(cachedFiles).catch(() => {})
   }
 
   function renderFileTreeEntry(entry: FileTreeEntry): HTMLElement {
@@ -1721,20 +1795,168 @@ async function init(): Promise<void> {
       .join('\n')
   }
 
+  function sessionFile(url: string): FileTreeEntry {
+    return listedFiles.get(url) ?? { url, name: starredFiles[url]?.name ?? getFileName(url), type: 'file' }
+  }
+
+  function cachedTitleForRow(file: FileTreeEntry): SessionTitleCacheEntry | undefined {
+    const url = normalizeFileURL(file.url)
+    // 跨目录星标在目录尚未加载时只能沿用最近一次读取的版本。
+    return listedFiles.has(url) ? getCachedSessionTitle(sessionTitleCache, file) : sessionTitleCache[url]
+  }
+
+  function renderSessionTitleRow(row: HTMLElement, file: FileTreeEntry, pinned: boolean): void {
+    const cached = cachedTitleForRow(file)
+    const title = cached?.title
+    const link = row.querySelector('a')!
+    link.title = [title, fileTreeTooltip(file, pinned)].filter(Boolean).join('\n')
+    link.classList.toggle('md-reader__file-tree-session', !!title)
+    link.querySelector('.md-reader__file-tree-name')!.textContent = title || file.name
+    const meta = link.querySelector<HTMLElement>('.md-reader__file-tree-meta')!
+    meta.hidden = !title
+    if (title) {
+      meta.querySelector('.md-reader__file-tree-filename')!.textContent = file.name
+      meta.querySelector('.md-reader__file-tree-size')!.textContent = file.sizeText || formatBytes(file.sizeBytes ?? cached.sizeBytes)
+    }
+    unobserveTitleRow(row)
+    if (!cached && !pageHidden && isLocalFileUrl(file.url)) titleObserver?.observe(row)
+  }
+
+  function refreshSessionTitleRows(url: string): void {
+    const file = sessionFile(url)
+    const row = sessionRows.get(url)
+    const pinned = starredSessionRows.get(url)
+    if (row) {
+      renderSessionTitleRow(row, file, false)
+      if (fileTreeQuery && !starredOnly) {
+        const wasHidden = row.hidden
+        filterFileTreeItem(row, fileTreeQuery)
+        if (row.hidden !== wasHidden) {
+          for (let dir = row.parentElement?.closest<HTMLElement>('[data-dir-url]'); dir; dir = dir.parentElement?.closest<HTMLElement>('[data-dir-url]')) {
+            filterFileTreeItem(dir, fileTreeQuery)
+          }
+        }
+      }
+    }
+    if (pinned) {
+      renderSessionTitleRow(pinned, file, true)
+      if (fileTreeQuery && pinned.hidden === matchesFileTreeQuery(pinned, fileTreeQuery)) filterStarredFiles()
+    }
+  }
+
+  function unobserveTitleRow(row: HTMLElement): void {
+    titleObserver?.unobserve(row)
+    pendingTitleRows.delete(row)
+  }
+
+  function cancelTitleScans(): void {
+    titleScanGeneration++
+    titleObserver?.disconnect()
+    titleObserver?.takeRecords()
+    pendingTitleRows.clear()
+  }
+
+  function runTitleScans(): void {
+    if (pageHidden || document.hidden || sideMode !== 'files') return
+    const sidebarOpen = isCompactLayout()
+      ? BODY.classList.contains(CN.SIDE_EXPANDED)
+      : !BODY.classList.contains(CN.SIDE_COLLAPSED)
+    if (!sidebarOpen) return
+
+    for (const row of pendingTitleRows) {
+      if (activeTitleScans.size >= SESSION_TITLE_SCAN_CONCURRENCY) break
+      const url = row.dataset.fileUrl!
+      if (activeTitleScans.has(url)) continue
+      pendingTitleRows.delete(row)
+      if (!isLocalFileUrl(url) || !row.isConnected || row.closest('[hidden], details:not([open])')) continue
+      const file = sessionFile(url)
+      if (cachedTitleForRow(file)) continue
+      const duplicate = row === sessionRows.get(url) ? starredSessionRows.get(url) : sessionRows.get(url)
+      if (duplicate) pendingTitleRows.delete(duplicate)
+      activeTitleScans.add(url)
+      void scanSessionTitle(url, file, titleScanGeneration)
+    }
+  }
+
+  async function scanSessionTitle(url: string, file: FileTreeEntry, generation: number): Promise<void> {
+    const { mtime, sizeBytes } = file
+    try {
+      const isPartial = sizeBytes === undefined || sizeBytes > SESSION_TITLE_FULL_READ_LIMIT
+      const text = isPartial
+        ? (await readLocalHead(url, SESSION_TITLE_HEAD_BYTES))?.text
+        : await readLocalText(url, 'readFile', { skipSwFallback: true })
+      if (text === undefined || generation !== titleScanGeneration) return
+      const latest = sessionFile(url)
+      if (latest.mtime !== mtime || latest.sizeBytes !== sizeBytes || cachedTitleForRow(latest)) return
+      // 空标题标记已读取但未识别的版本。读取失败则保留再次探测的机会。
+      const title = extractSessionTitleFromChunk(text, { isPartial }) ?? { title: '', source: 'first-user' }
+      const value = cacheSessionTitle(url, file, title)
+      void persistSessionTitle(url, value)
+    } finally {
+      activeTitleScans.delete(url)
+      runTitleScans()
+    }
+  }
+
+  function cacheSessionTitle(url: string, file: FileTreeEntry, title: SessionTitle): SessionTitleCacheEntry {
+    const cached = getCachedSessionTitle(sessionTitleCache, file)
+    const preferred = cached?.source === 'explicit' && title.source === 'first-user' ? cached : title
+    const value = { ...preferred, mtime: file.mtime, sizeBytes: file.sizeBytes, updatedAt: Date.now() }
+    sessionTitleCache[url] = value
+    refreshSessionTitleRows(url)
+    return value
+  }
+
+  async function persistSessionTitle(url: string, value: SessionTitleCacheEntry): Promise<void> {
+    try {
+      const saved = await sidebarStore.setSessionTitle({ url, mtime: value.mtime, sizeBytes: value.sizeBytes }, value)
+      if (sessionTitleCache[url] !== value) return
+      sessionTitleCache[url] = saved
+      if (saved.title !== value.title) refreshSessionTitleRows(url)
+    } catch {
+      // 存储不可用时，本页仍可使用内存中的标题。
+    }
+  }
+
+  async function backfillSessionTitle(url: string, session: Session): Promise<void> {
+    const parent = getParentDirectoryURL(url)
+    if (!parent) return
+    const explicit = session.meta.title?.trim()
+    const summary = explicit || session.turns.find((turn) => turn.summary.trim())?.summary.trim()
+    if (!summary) return
+    const title: SessionTitle = { title: summary, source: explicit ? 'explicit' : 'first-user', harness: session.meta.harness }
+    const file = sessionFile(url)
+    const provisional = cacheSessionTitle(url, file, title)
+
+    // 文件可能在打开或自动刷新前被追加。用当前目录元信息校验完整解析后的标题。
+    const entries = await (directoryReads.get(parent) ?? readSessionDirectoryMetadata(parent))
+    if (sessionTitleCache[url] !== provisional) return
+    const fresh = entries?.find((entry) => entry.type === 'file' && normalizeFileURL(entry.url) === url)
+    const listed = listedFiles.get(url)
+    if (listed && fresh) {
+      listed.mtime = fresh.mtime
+      listed.mtimeText = fresh.mtimeText
+      listed.sizeBytes = fresh.sizeBytes
+      listed.sizeText = fresh.sizeText
+    }
+    const value = cacheSessionTitle(url, fresh ?? listed ?? file, title)
+    await persistSessionTitle(url, value)
+  }
+
   function renderFileTreeFile(entry: FileTreeEntry, pinned = false): HTMLElement {
     const url = normalizeFileURL(entry.url)
+    const isSession = isJsonlFileURL(url)
     const item = document.createElement('li')
     item.className = 'md-reader__file-tree-item md-reader__file-tree-item--file'
     item.dataset.fileUrl = url
-    item.dataset.fileName = entry.name
+    item.dataset.fileName = isSession ? getFileName(url) : entry.name
     const row = document.createElement('div')
     row.className = 'md-reader__file-tree-row'
     const link = document.createElement('a')
     link.href = url
-    link.title = fileTreeTooltip(entry, pinned)
-    const fileIcon = isJsonlFileURL(url) ? 'J' : 'M'
-    link.innerHTML = `<span class="md-reader__file-tree-icon" aria-hidden="true">${fileIcon}</span><span class="md-reader__file-tree-label"><span class="md-reader__file-tree-name"></span></span>`
-    link.querySelector('.md-reader__file-tree-name')!.textContent = entry.name
+    const fileIcon = isSession ? 'J' : 'M'
+    const subtitle = isSession ? '<span class="md-reader__file-tree-meta" hidden><span class="md-reader__file-tree-filename"></span><span class="md-reader__file-tree-size"></span></span>' : ''
+    link.innerHTML = `<span class="md-reader__file-tree-icon" aria-hidden="true">${fileIcon}</span><span class="md-reader__file-tree-label"><span class="md-reader__file-tree-name"></span>${subtitle}</span>`
     setFileTreeItemActive(item, link, url === currentFileURL)
     link.addEventListener('click', (event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -1764,6 +1986,14 @@ async function init(): Promise<void> {
     })
     row.append(link, starButton)
     item.append(row)
+    if (isSession) {
+      const sessionItems = pinned ? starredSessionRows : sessionRows
+      sessionItems.set(url, item)
+      renderSessionTitleRow(item, entry, pinned)
+    } else {
+      link.title = fileTreeTooltip(entry, pinned)
+      link.querySelector('.md-reader__file-tree-name')!.textContent = entry.name
+    }
     return item
   }
 
@@ -1775,6 +2005,8 @@ async function init(): Promise<void> {
 
   function renderStarredFiles(): void {
     const hadFocus = starredList.contains(document.activeElement)
+    for (const row of starredSessionRows.values()) unobserveTitleRow(row)
+    starredSessionRows.clear()
     const files = Object.values(starredFiles).sort((a, b) => b.starredAt - a.starredAt)
     const fragment = document.createDocumentFragment()
     for (const file of files) {
@@ -1788,7 +2020,7 @@ async function init(): Promise<void> {
 
   function filterStarredFiles(): void {
     const rows = Array.from(starredList.querySelectorAll<HTMLElement>('.md-reader__file-tree-item'))
-    for (const row of rows) row.hidden = !!fileTreeQuery && !matchesFileTreeName(row, fileTreeQuery)
+    for (const row of rows) row.hidden = !!fileTreeQuery && !matchesFileTreeQuery(row, fileTreeQuery)
     starredGroup.hidden = rows.every((row) => row.hidden)
     starredEmpty.hidden = !starredOnly || !starredGroup.hidden
     starredEmpty.textContent = rows.length ? 'No matching starred files' : 'No starred files'
