@@ -18,7 +18,6 @@ import {
   isRecord,
   mergeSourceLines,
   normalizeMediaUri,
-  stringifyToolArgs,
   summarizeTool,
 } from '../utils'
 
@@ -41,6 +40,7 @@ const CLAUDE_DISTINCT_TYPES = new Set([
   ...PROTOCOL_NOISE_TYPES,
   'cost-state',
   'ai-title',
+  'custom-title',
 ])
 
 const CLAUDE_CONVERSATION_TYPES = new Set(['user', 'assistant', 'system'])
@@ -214,7 +214,8 @@ export const claudeAdapter: HarnessAdapter = {
     const { rawLines, records, skippedMalformedLines } = input
 
     let sessionId: string | undefined
-    let title: string | undefined
+    let aiTitle: string | undefined
+    let customTitle: string | undefined
     let model: string | undefined
     let cwd: string | undefined
     let startedAt: string | undefined
@@ -266,8 +267,12 @@ export const claudeAdapter: HarnessAdapter = {
       }
 
       if (recType === 'ai-title') {
-        const aiTitle = asString(obj.aiTitle) || asString(obj.title)
-        if (aiTitle) title = aiTitle
+        aiTitle = asString(obj.aiTitle) || asString(obj.title) || aiTitle
+        continue
+      }
+
+      if (recType === 'custom-title') {
+        customTitle = asString(obj.customTitle) || asString(obj.title) || customTitle
         continue
       }
 
@@ -507,15 +512,13 @@ export const claudeAdapter: HarnessAdapter = {
             const callId = asString(block.id)
             const toolName = asString(block.name) || 'tool'
             const toolInput = block.input
-            const { text: argsText, lang: argsLang } = stringifyToolArgs(toolInput, toolName)
             const toolItem: ToolTraceItem = {
               kind: 'tool',
               id: nextItemId('tool'),
               toolName,
               callId,
               summary: summarizeTool(toolName, toolInput),
-              argsText,
-              argsLang,
+              rawArgs: toolInput,
               timestamp: ts,
               sourceLines: [lineNumber],
             }
@@ -577,7 +580,7 @@ export const claudeAdapter: HarnessAdapter = {
         harness: 'claude',
         harnessLabel: 'Claude Code',
         sessionId,
-        title,
+        title: customTitle ?? aiTitle,
         model,
         cwd,
         startedAt,

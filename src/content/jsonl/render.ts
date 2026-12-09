@@ -20,12 +20,19 @@ import {
   formatSourceLinesLabel,
   formatTokens,
   getByteLength,
+  stringifyToolArgs,
   truncateTextByBytes,
 } from './utils'
 
 export const DEFAULT_EXPAND_THRESHOLD_BYTES = 50 * 1024
+const DEFAULT_MESSAGE_PREVIEW_BYTES = 64 * 1024
 export const PAGINATION_TRIGGER_TURNS = 80
 export const DEFAULT_PAGE_SIZE = 50
+const FIRST_PAGE_MAX_ITEMS = 300
+const FIRST_PAGE_MAX_TEXT_BYTES = 200 * 1024
+const THINKING_PREVIEW_LENGTH = 96
+
+type TraceItemFilters = Pick<RenderSessionOptions, 'showThinking' | 'showTools'>
 
 export const COPY_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>`
 export const SUCCESS_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>`
@@ -82,6 +89,19 @@ export function renderRawDrawerHtml(
   return `<div class="mdr-jsonl-raw-drawer-head"><span>Raw JSON (${escapeHtml(label)})</span><button type="button" class="mdr-jsonl-raw-close" aria-label="Close raw JSON">×</button></div><pre class="hljs-pre mdr-jsonl-raw-pre"><code class="hljs language-json" lang="json">${body}</code>${COPY_BTN_HTML}</pre>`
 }
 
+function renderPreviewControl(
+  itemId: string,
+  label: string,
+  threshold: number,
+  totalBytes: number,
+  mode: RenderSessionOptions['mode'],
+): string {
+  const button = mode === 'view'
+    ? `<button type="button" class="mdr-jsonl-expand-output" data-item-id="${escapeHtml(itemId)}">Show full content</button>`
+    : ''
+  return `<div class="mdr-jsonl-truncate-bar" data-truncated="true"><span>${label} truncated at ${escapeHtml(formatBytes(threshold))} (total ${escapeHtml(formatBytes(totalBytes))})</span>${button}</div>`
+}
+
 export function renderItemDetailHtml(item: TraceItem, options: RenderItemDetailOptions): string {
   const threshold = options.expandThresholdBytes ?? DEFAULT_EXPAND_THRESHOLD_BYTES
 
@@ -95,13 +115,15 @@ export function renderItemDetailHtml(item: TraceItem, options: RenderItemDetailO
   if (item.kind === 'tool') {
     const sections: string[] = []
 
-    if (item.argsText) {
-      const argsBytes = getByteLength(item.argsText)
-      const shouldHighlightArgs = Boolean(item.argsLang) && argsBytes <= threshold
+    const { text: argsText, lang: argsLang } = item.argsText !== undefined
+      ? { text: item.argsText, lang: item.argsLang }
+      : stringifyToolArgs(item.rawArgs, item.toolName)
+    if (argsText) {
+      const shouldHighlightArgs = Boolean(argsLang) && getByteLength(argsText) <= threshold
       sections.push(
         `<div class="mdr-jsonl-tool-section"><div class="mdr-jsonl-tool-section-label">Input</div>${renderCodeBlock(
-          item.argsText,
-          item.argsLang,
+          argsText,
+          argsLang,
           options.mode,
           shouldHighlightArgs ? options.highlightCode : undefined,
         )}</div>`,
@@ -123,12 +145,9 @@ export function renderItemDetailHtml(item: TraceItem, options: RenderItemDetailO
       )
 
       const sizeTag = check.totalBytes ? ` <span class="mdr-jsonl-dim">(${escapeHtml(formatBytes(check.totalBytes))})</span>` : ''
-      const expandBar =
-        check.truncated && options.mode === 'view'
-          ? `<div class="mdr-jsonl-truncate-bar" data-truncated="true"><span>Output truncated at ${escapeHtml(formatBytes(threshold))} (total ${escapeHtml(formatBytes(check.totalBytes))})</span><button type="button" class="mdr-jsonl-expand-output" data-item-id="${escapeHtml(item.id)}">Show full content</button></div>`
-          : check.truncated
-            ? `<div class="mdr-jsonl-truncate-bar" data-truncated="true"><span>Output truncated at ${escapeHtml(formatBytes(threshold))} (total ${escapeHtml(formatBytes(check.totalBytes))})</span></div>`
-            : ''
+      const expandBar = check.truncated
+        ? renderPreviewControl(item.id, 'Output', threshold, check.totalBytes, options.mode)
+        : ''
 
       sections.push(
         `<div class="mdr-jsonl-tool-section"><div class="mdr-jsonl-tool-section-label">Output${sizeTag}</div>${codeHtml}${expandBar}</div>`,
@@ -299,8 +318,24 @@ function renderTruncatedControl(truncated: boolean | undefined, options: RenderS
   return badge
 }
 
+export function renderMessageBodyHtml(
+  item: UserTraceItem | AssistantTraceItem,
+  options: Pick<RenderSessionOptions, 'mode' | 'fullOutputItemIds' | 'renderMarkdown'>,
+): string {
+  if (options.mode === 'export' || options.fullOutputItemIds?.has(item.id)) {
+    return item.text.trim() ? options.renderMarkdown(item.text) : ''
+  }
+
+  const { preview, truncated, totalBytes } = truncateTextByBytes(item.text, DEFAULT_MESSAGE_PREVIEW_BYTES)
+  const body = preview.trim() ? options.renderMarkdown(preview) : ''
+  const control = truncated
+    ? renderPreviewControl(item.id, 'Message', DEFAULT_MESSAGE_PREVIEW_BYTES, totalBytes, options.mode)
+    : ''
+  return body + control
+}
+
 function renderUserItem(item: UserTraceItem, options: RenderSessionOptions): string {
-  const bodyHtml = item.text.trim() ? options.renderMarkdown(item.text) : ''
+  const bodyHtml = renderMessageBodyHtml(item, options)
   const rawBtn = renderRawSourceButton(item.sourceLines, item.id, options.mode)
   const truncatedBadge = renderTruncatedControl(item.truncated, options)
   return `<div class="mdr-jsonl-item mdr-jsonl-item--user" data-item-id="${escapeHtml(item.id)}" data-item-kind="user">
@@ -316,7 +351,7 @@ function renderUserItem(item: UserTraceItem, options: RenderSessionOptions): str
 }
 
 function renderAssistantItem(item: AssistantTraceItem, options: RenderSessionOptions): string {
-  const bodyHtml = item.text.trim() ? options.renderMarkdown(item.text) : ''
+  const bodyHtml = renderMessageBodyHtml(item, options)
   const rawBtn = renderRawSourceButton(item.sourceLines, item.id, options.mode)
   const chips: string[] = []
   if (item.model) chips.push(`<span class="mdr-jsonl-pill">${escapeHtml(item.model)}</span>`)
@@ -340,7 +375,7 @@ function renderThinkingItem(item: ThinkingTraceItem, options: RenderSessionOptio
   const rawBtn = renderRawSourceButton(item.sourceLines, item.id, options.mode)
   const preview = item.encrypted && !item.text.trim()
     ? 'Encrypted reasoning'
-    : extractFirstLineSummary(item.text, 96) || 'Thinking'
+    : extractFirstLineSummary(item.text, THINKING_PREVIEW_LENGTH) || 'Thinking'
   const durPill = item.durationMs != null ? `<span class="mdr-jsonl-pill">${escapeHtml(formatDuration(item.durationMs))}</span>` : ''
   const truncatedCtrl = renderTruncatedControl(item.truncated, options)
   const body = lazy
@@ -426,12 +461,6 @@ function renderMilestoneItem(item: MilestoneTraceItem, options: RenderSessionOpt
 }
 
 function renderPlaceholderItem(item: PlaceholderTraceItem, options: RenderSessionOptions): string {
-  if (options.mode === 'export' && item.reason === 'system_injected') {
-    return ''
-  }
-  if (options.showThinking === false && item.reason === 'encrypted_thinking') {
-    return ''
-  }
   const rawBtn = renderRawSourceButton(item.sourceLines, item.id, options.mode)
   const detail = item.detail ? `<span class="mdr-jsonl-placeholder-detail">${escapeHtml(item.detail)}</span>` : ''
   const loadFullBtn =
@@ -448,12 +477,66 @@ function renderPlaceholderItem(item: PlaceholderTraceItem, options: RenderSessio
 </div>`
 }
 
+function isTraceItemVisible(
+  item: TraceItem,
+  filters: TraceItemFilters,
+  mode: RenderSessionOptions['mode'] = 'view',
+): boolean {
+  if (item.kind === 'tool') return filters.showTools !== false
+  if (item.kind === 'thinking') return filters.showThinking !== false
+  if (item.kind === 'placeholder') {
+    if (item.reason === 'encrypted_thinking') return filters.showThinking !== false
+    if (item.reason === 'system_injected') return mode === 'view'
+  }
+  return true
+}
+
+function countTextBytes(text = '', limit = FIRST_PAGE_MAX_TEXT_BYTES + 1): number {
+  return text.length >= limit ? limit : Math.min(getByteLength(text), limit)
+}
+
+function getPreviewTextBytes(item: TraceItem): number {
+  switch (item.kind) {
+    case 'user':
+    case 'assistant':
+      return countTextBytes(item.text, DEFAULT_MESSAGE_PREVIEW_BYTES)
+    case 'thinking':
+      return getByteLength(extractFirstLineSummary(item.text, THINKING_PREVIEW_LENGTH))
+    case 'tool':
+      return countTextBytes(item.toolName) + countTextBytes(item.summary)
+    case 'milestone':
+      return countTextBytes(item.title) + countTextBytes(item.detail)
+    case 'placeholder':
+      return countTextBytes(item.label) + countTextBytes(item.detail)
+  }
+}
+
+export function getInitialTurnCount(turns: Turn[], filters: TraceItemFilters = {}): number {
+  const maxTurns = turns.length > PAGINATION_TRIGGER_TURNS ? DEFAULT_PAGE_SIZE : turns.length
+  let itemCount = 0
+  let textBytes = 0
+  for (let index = 0; index < maxTurns; index++) {
+    for (const item of turns[index].items) {
+      if (!isTraceItemVisible(item, filters)) continue
+      itemCount++
+      textBytes += getPreviewTextBytes(item)
+      if (itemCount > FIRST_PAGE_MAX_ITEMS || textBytes > FIRST_PAGE_MAX_TEXT_BYTES) {
+        // 不拆分 Turn，首屏至少显示第一个 Turn。
+        return Math.max(1, index)
+      }
+    }
+    if (itemCount === FIRST_PAGE_MAX_ITEMS || textBytes === FIRST_PAGE_MAX_TEXT_BYTES) {
+      return index + 1
+    }
+  }
+  return maxTurns
+}
+
 function renderTurn(turn: Turn, options: RenderSessionOptions, lazy: boolean): string {
-  const showThinking = options.showThinking !== false
-  const showTools = options.showTools !== false
   const renderedItems: string[] = []
 
   for (const item of turn.items) {
+    if (!isTraceItemVisible(item, options, options.mode)) continue
     switch (item.kind) {
       case 'user':
         renderedItems.push(renderUserItem(item, options))
@@ -462,19 +545,17 @@ function renderTurn(turn: Turn, options: RenderSessionOptions, lazy: boolean): s
         renderedItems.push(renderAssistantItem(item, options))
         break
       case 'thinking':
-        if (showThinking) renderedItems.push(renderThinkingItem(item, options, lazy))
+        renderedItems.push(renderThinkingItem(item, options, lazy))
         break
       case 'tool':
-        if (showTools) renderedItems.push(renderToolItem(item, options, lazy))
+        renderedItems.push(renderToolItem(item, options, lazy))
         break
       case 'milestone':
         renderedItems.push(renderMilestoneItem(item, options))
         break
-      case 'placeholder': {
-        const html = renderPlaceholderItem(item, options)
-        if (html) renderedItems.push(html)
+      case 'placeholder':
+        renderedItems.push(renderPlaceholderItem(item, options))
         break
-      }
     }
   }
 
@@ -518,13 +599,9 @@ export function renderSessionHtml(session: Session, options: RenderSessionOption
     fullSessionFile: resolvedFullSessionFile,
   }
 
-  let effectiveMaxTurns = mode === 'export' ? undefined : options.maxTurns
-  if (effectiveMaxTurns == null && mode === 'view' && session.turns.length > PAGINATION_TRIGGER_TURNS) {
-    effectiveMaxTurns = DEFAULT_PAGE_SIZE
-  }
-
-  const visibleTurns =
-    effectiveMaxTurns != null ? session.turns.slice(0, Math.max(0, effectiveMaxTurns)) : session.turns
+  const visibleTurns = mode === 'export'
+    ? session.turns
+    : session.turns.slice(0, Math.max(0, options.maxTurns ?? getInitialTurnCount(session.turns, options)))
 
   const bodyHtml =
     session.turns.length === 0
