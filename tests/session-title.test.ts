@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { ADAPTERS, parseJsonlRecords, parseJsonlSession } from '../src/content/jsonl'
-import { extractSessionTitleFromChunk } from '../src/content/session-title'
+import { extractSessionTitleFromChunk, extractSessionTitleFromSession } from '../src/content/session-title'
+import { getCachedSessionTitle } from '../src/content/sidebar-store'
 
 function jsonl(...records: unknown[]): string {
   return records.map((record) => JSON.stringify(record)).join('\n')
@@ -126,4 +127,60 @@ test('普通 JSONL 不会因相似的 user 字段被识别为 Session', () => {
   expect(extractSessionTitleFromChunk(jsonl({
     type: 'user', sessionId: 'analytics', message: { content: 'Unrelated log' },
   }))).toBeNull()
+})
+
+test('完整解析回填跳过前置 Session setup 合成轮次，保留首条真实用户输入', () => {
+  const piWithModelChange = jsonl(
+    { type: 'session', version: 3, id: 'pi-1' },
+    { type: 'model_change', provider: 'anthropic', modelId: 'claude-sonnet' },
+    { type: 'message', message: { role: 'user', content: '帮我查一下模型配置\n补充细节' } },
+  )
+  const parsedPi = parseJsonlSession(piWithModelChange)
+  expect(parsedPi?.turns[0]?.summary).toBe('Session setup')
+  expect(extractSessionTitleFromSession(parsedPi!)).toEqual({
+    title: '帮我查一下模型配置',
+    source: 'first-user',
+    harness: 'pi',
+  })
+
+  const setupOnlyPi = parseJsonlSession(jsonl(
+    { type: 'session', version: 3, id: 'pi-2' },
+    { type: 'model_change', provider: 'anthropic', modelId: 'claude-sonnet' },
+  ))
+  expect(extractSessionTitleFromSession(setupOnlyPi!)).toBeNull()
+})
+
+test('旧缓存中被误写入的 first-user Session setup 会自动失效以便重新扫描', () => {
+  const file = { url: 'file:///sessions/a.jsonl', mtime: 100, sizeBytes: 2048 }
+  expect(
+    getCachedSessionTitle(
+      {
+        [file.url]: {
+          title: 'Session setup',
+          source: 'first-user',
+          harness: 'pi',
+          mtime: 100,
+          sizeBytes: 2048,
+          updatedAt: 1,
+        },
+      },
+      file,
+    ),
+  ).toBeUndefined()
+
+  expect(
+    getCachedSessionTitle(
+      {
+        [file.url]: {
+          title: 'Session setup',
+          source: 'explicit',
+          harness: 'pi',
+          mtime: 100,
+          sizeBytes: 2048,
+          updatedAt: 1,
+        },
+      },
+      file,
+    )?.title,
+  ).toBe('Session setup')
 })

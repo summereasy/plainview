@@ -9,15 +9,17 @@ Open-source Chromium browser extension for reading Markdown, plain text, and Age
 ### Markdown & Plain Text
 - **Supported files**: `.md`, `.mdx`, `.mdc`, `.mkd`, `.markdown`, and `.txt` over `file://`, `http://`, and `https://`.
 - **Rich rendering**: GFM tables, task lists, emoji, superscript/subscript, footnotes, alerts, custom containers, Highlight.js code blocks, KaTeX math, and Mermaid diagrams.
-- **Quick interactions**: One-click code block copy, lightbox image zoom, and raw/rendered view switching.
+- **Smart `.txt` JSON viewer**: Automatically formats and highlights JSON inside `.txt` files (e.g. `tool-results/*.txt`), with a one-click **Text Content / Formatted JSON** toggle for Anthropic `tool_result` text arrays.
+- **Quick interactions**: One-click code block copy, lightbox image zoom, and lazy raw/rendered view switching.
 
 ### Agent Harness JSONL Session Viewer
-- **Auto-detected formats**: **Pi**, **Codex** (envelope & legacy flat), **Agy / Antigravity**, **Claude Code**, and **HF STS-Format**. Unknown `.jsonl` files stay untouched as native plain text (toggleable in Popup).
+- **Auto-detected formats**: **Pi**, **Codex** (envelope & legacy flat), **Agy / Antigravity**, **Claude Code** (including `/rename` `custom-title` and `ai-title`), and **HF STS-Format**. Unknown `.jsonl` files stay untouched as native plain text (toggleable in Popup).
 - **Structured Trace UI**: Turn-based sidebar TOC navigation, Thinking/Tools filters, Pi branch switcher, Agy `transcript_full.jsonl` one-click loading, and in-place `</>` raw JSON inspection.
-- **Large log performance**: Lazy rendering and pagination for long sessions, with optional auto-refresh.
+- **Large log performance**: Splash/loading indicators, lazy tool-arg formatting and raw DOM population, table/highlight safeguards, long-message truncation with on-demand expand, and turn/volume pagination for 19MB+ sessions.
 
 ### Navigation & Reading Experience
-- **Resizable sidebar**: Switch between **TOC** and local **Files** directory tree without reloading the extension UI.
+- **Sticky, resizable sidebar**: Pinned **Files / TOC** switcher, search box, sort toggle (**Name A–Z** / **Newest first**), and starred filter (`★`).
+- **Clean session browser**: Progressive viewport-based `.jsonl` title sniffing with persistent LRU cache and open backfill, daily date section grouping, single-line hover-scrolling titles, right-aligned `HH:mm` timestamps, and persistent cross-directory file stars.
 - **Themes & typography**: Light, dark, and auto themes with multiple color variants, adjustable reading font size, and content width percentage slider.
 - **Desktop & phone preview**: Preview mobile layouts inside selectable phone-width frames (360–430px, default 393px) with a drawer sidebar.
 - **Auto-refresh**: Watch local files for changes and reload automatically.

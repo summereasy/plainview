@@ -14,10 +14,14 @@ interface SidebarStorage {
   set(values: Partial<StorageData>): Promise<void>
 }
 
+const SYNTHETIC_FALLBACK_TITLES = new Set(['Session setup'])
+
 /** 从已加载的快照同步查找指定文件版本的标题。 */
 export function getCachedSessionTitle(cache: SessionTitleCache, file: SessionFile): SessionTitleCacheEntry | undefined {
   const entry = cache[normalizeFileURL(file.url)]
-  if (entry && hasSameFileVersion(entry, file)) return entry
+  if (!entry || !hasSameFileVersion(entry, file)) return undefined
+  if (entry.source === 'first-user' && SYNTHETIC_FALLBACK_TITLES.has(entry.title)) return undefined
+  return entry
 }
 
 export function hasSameFileVersion(a: Pick<SessionFile, 'mtime' | 'sizeBytes'>, b: SessionFile): boolean {

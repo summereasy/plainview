@@ -1266,6 +1266,37 @@ body.md-reader .md-reader__markdown-content .katex-display::-webkit-scrollbar-th
   background: var(--mdr-border);
 }
 
+.md-reader__file-tree-date-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+  padding: 2px 8px;
+  color: var(--mdr-text-secondary);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  opacity: 0.78;
+}
+
+.md-reader__file-tree-date-header:first-child {
+  margin-top: 2px;
+}
+
+.md-reader__file-tree-date-header::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--mdr-border);
+  opacity: 0.55;
+}
+
+.md-reader__file-tree-date-header[hidden] {
+  display: none;
+}
+
 .md-reader__file-tree-item {
   margin: 1px 0;
 }
@@ -1276,14 +1307,15 @@ body.md-reader .md-reader__markdown-content .katex-display::-webkit-scrollbar-th
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 12px;
+  gap: 9px;
   width: 100%;
-  min-height: 34px;
-  padding: 5px 6px;
+  min-height: 32px;
+  padding: 5px 8px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   font: inherit;
-  line-height: 1.35;
+  font-size: 14px;
+  line-height: 1.3;
   text-align: left;
   text-decoration: none;
   word-break: normal;
@@ -1294,7 +1326,8 @@ body.md-reader .md-reader__markdown-content .katex-display::-webkit-scrollbar-th
 }
 
 .md-reader__file-tree-item--directory > button:hover,
-.md-reader__side .md-reader__file-tree-row > a:hover {
+.md-reader__side .md-reader__file-tree-row > a:hover,
+.md-reader__file-tree-row:hover > a {
   background: var(--mdr-hover-bg);
   color: var(--mdr-link);
 }
@@ -1307,6 +1340,7 @@ body.md-reader .md-reader__markdown-content .katex-display::-webkit-scrollbar-th
 }
 
 .md-reader__file-tree-row {
+  position: relative;
   display: flex;
   align-items: center;
 }
@@ -1316,30 +1350,65 @@ body.md-reader .md-reader__markdown-content .katex-display::-webkit-scrollbar-th
   min-width: 0;
 }
 
+.md-reader__side .md-reader__file-tree-row:has(> .md-reader__file-star[aria-pressed='true']) > a {
+  padding-right: 30px;
+}
+
 .md-reader__file-star {
-  flex: 0 0 30px;
-  height: 30px;
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--mdr-text-secondary);
   font: inherit;
+  font-size: 14px;
+  line-height: 1;
   cursor: pointer;
+  transition: opacity 0.12s, background 0.12s, color 0.12s;
 }
 
 .md-reader__file-star[aria-pressed='true'] {
   color: var(--mdr-file-star);
+  opacity: 1;
 }
 
 .md-reader__file-star:hover {
-  background: var(--mdr-hover-bg);
+  background: var(--mdr-hover-bg-strong);
+  color: var(--mdr-file-star);
 }
 
 @media (hover: hover) and (pointer: fine) {
   html:not([data-mdr-display='phone']) .md-reader__file-tree-row:not(:hover, :focus-within) > .md-reader__file-star[aria-pressed='false'] {
     opacity: 0;
+    pointer-events: none;
   }
+
+  html:not([data-mdr-display='phone']) .md-reader__file-tree-row:is(:hover, :focus-within):has(> .md-reader__file-star[aria-pressed='false']) .md-reader__file-tree-time {
+    opacity: 0;
+  }
+
+  html:not([data-mdr-display='phone']) .md-reader__file-tree-row:is(:hover, :focus-within):has(.md-reader__file-tree-time:empty) > a {
+    padding-right: 30px;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .md-reader__side .md-reader__file-tree-row > a {
+    padding-right: 30px;
+  }
+}
+
+html[data-mdr-display='phone'] .md-reader__side .md-reader__file-tree-row > a {
+  padding-right: 30px;
 }
 
 .md-reader__side :is(button, a, summary):focus-visible {
@@ -1395,10 +1464,10 @@ body.md-reader .md-reader__markdown-content .katex-display::-webkit-scrollbar-th
   display: none;
 }
 
-.md-reader__file-tree-label,
-.md-reader__file-tree-name {
+.md-reader__file-tree-title-viewport {
   flex: 1 1 0;
   min-width: 0;
+  overflow: hidden;
 }
 
 .md-reader__file-tree-name {
@@ -1408,34 +1477,58 @@ body.md-reader .md-reader__markdown-content .katex-display::-webkit-scrollbar-th
   white-space: nowrap;
 }
 
-.md-reader__side .md-reader__file-tree-row > .md-reader__file-tree-session {
-  padding-block: 2px;
-  line-height: 1.1;
-}
-
-.md-reader__file-tree-meta:not([hidden]) {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5em;
-  color: var(--mdr-text-secondary);
-  font-size: 12px;
-  font-weight: normal;
-}
-
-.md-reader__file-tree-filename {
+.md-reader__file-tree-item--directory .md-reader__file-tree-name {
+  flex: 1 1 0;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.md-reader__file-tree-size {
-  flex: none;
-  white-space: nowrap;
+.md-reader__file-tree-title-viewport.is-marquee {
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), transparent 100%);
 }
 
-.md-reader__file-tree-size:empty {
+.md-reader__file-tree-title-viewport.is-marquee > .md-reader__file-tree-name {
+  display: inline-block;
+  min-width: 100%;
+  overflow: visible;
+  text-overflow: clip;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .md-reader__file-tree-title-viewport.is-marquee > .md-reader__file-tree-name {
+    animation: mdr-file-title-marquee var(--mdr-marquee-duration, 4s) linear 0.35s infinite alternate;
+  }
+}
+
+@keyframes mdr-file-title-marquee {
+  0%, 14% {
+    transform: translateX(0);
+  }
+  86%, 100% {
+    transform: translateX(var(--mdr-marquee-distance, 0px));
+  }
+}
+
+.md-reader__file-tree-time {
+  flex: 0 0 auto;
+  margin-left: 4px;
+  color: var(--mdr-text-secondary);
+  font-size: 11.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  opacity: 0.72;
+  transition: opacity 0.12s;
+}
+
+.md-reader__file-tree-time:empty {
   display: none;
+}
+
+.md-reader__file-tree-item.active .md-reader__file-tree-time {
+  color: var(--mdr-link);
+  opacity: 0.85;
 }
 
 .md-reader__file-tree-item.expanded > button .md-reader__file-tree-caret {

@@ -1,7 +1,16 @@
 import { expect, mock, test } from 'bun:test'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
-import { parseDirectoryListing, sortFileTreeEntries } from '../src/content/file-tree'
+import {
+  formatDateGroupKey,
+  formatDateSectionLabel,
+  formatEntryTime,
+  getEntryDisplayTimestampMs,
+  parseDirectoryListing,
+  parseFilenameTimestampMs,
+  shouldGroupFileTreeByDate,
+  sortFileTreeEntries,
+} from '../src/content/file-tree'
 import { DEFAULT_HEAD_BYTES, findSessionFile, getCachedSessionTitle, SidebarStore } from '../src/content/sidebar-store'
 import type { FileTreeEntry } from '../src/content/file-tree'
 import type { StorageData } from '../src/shared/types'
@@ -70,6 +79,35 @@ test('目录始终优先，修改时间相同或缺失时按名称排列', () =>
     'z-dir', 'zz-dir', 'a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt',
   ])
   expect(entries[0]?.name).toBe('z-dir')
+})
+
+test('按修改时间排序或日期前缀会话目录启用日期分组并格式化 HH:mm 时间', () => {
+  const piFiles: FileTreeEntry[] = [
+    { name: '2026-06-09T03-24-25-332Z_abc.jsonl', url: directory + '2026-06-09T03-24-25-332Z_abc.jsonl', type: 'file', mtime: 1781000000 },
+    { name: '2026-06-10T01-09-40-107Z_def.jsonl', url: directory + '2026-06-10T01-09-40-107Z_def.jsonl', type: 'file', mtime: 1781100000 },
+  ]
+  const docsFiles: FileTreeEntry[] = [
+    { name: 'AGENTS.md', url: directory + 'AGENTS.md', type: 'file', mtime: 1781000000 },
+    { name: 'README.md', url: directory + 'README.md', type: 'file', mtime: 1781100000 },
+  ]
+
+  expect(shouldGroupFileTreeByDate(piFiles, 'name')).toBe(true)
+  expect(shouldGroupFileTreeByDate(piFiles, 'mtime')).toBe(true)
+  expect(shouldGroupFileTreeByDate(docsFiles, 'name')).toBe(false)
+  expect(shouldGroupFileTreeByDate(docsFiles, 'mtime')).toBe(true)
+
+  const parsedPiTs = parseFilenameTimestampMs(piFiles[0]!.name)
+  expect(parsedPiTs).toBe(Date.parse('2026-06-09T03:24:25.332Z'))
+  expect(getEntryDisplayTimestampMs(piFiles[0]!, 'name')).toBe(parsedPiTs)
+  expect(getEntryDisplayTimestampMs(piFiles[0]!, 'mtime')).toBe(1781000000 * 1000)
+
+  const localSample = new Date(2026, 5, 9, 11, 7, 0)
+  const now = new Date(2026, 5, 10, 9, 0, 0)
+  expect(formatDateGroupKey(localSample.getTime())).toBe('2026-06-09')
+  expect(formatEntryTime(localSample.getTime())).toBe('11:07')
+  expect(formatDateSectionLabel(now.getTime(), now)).toBe('Today · 2026-06-10')
+  expect(formatDateSectionLabel(localSample.getTime(), now)).toBe('Yesterday · 2026-06-09')
+  expect(formatDateSectionLabel(new Date(2026, 5, 8, 8, 0, 0).getTime(), now)).toBe('2026-06-08')
 })
 
 test('按 URL、修改时间与大小命中标题缓存，保留同一版本的正式标题', async () => {

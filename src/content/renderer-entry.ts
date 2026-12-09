@@ -10,7 +10,6 @@ import {
 } from './renderer'
 import { bindJsonTxtInteractions, tryRenderJsonTxt } from './json-txt'
 import {
-  formatBytes,
   getByteLength,
   mountSessionView,
   parseJsonlSession,
@@ -24,11 +23,16 @@ import { CHECKBOX_ICONS } from './plugins/custom-checkbox'
 import blockCopyPlugin from './plugins/block-copy'
 import imgViewerPlugin from './plugins/img-viewer'
 import {
+  formatDateGroupKey,
+  formatDateSectionLabel,
+  formatEntryTime,
+  getEntryDisplayTimestampMs,
   getFileName,
   getParentDirectoryURL,
   isFileInDirectory,
   normalizeFileURL,
   parseDirectoryListing,
+  shouldGroupFileTreeByDate,
   sortFileTreeEntries,
   type FileTreeEntry,
 } from './file-tree'
@@ -43,7 +47,7 @@ import {
   type SessionFile,
   type SessionTitle,
 } from './sidebar-store'
-import { extractSessionTitleFromChunk } from './session-title'
+import { extractSessionTitleFromChunk, extractSessionTitleFromSession } from './session-title'
 import { isLocalFileUrl, readLocalDirectoryHtml, readLocalHead, readLocalText } from './local-file'
 import katexCss from 'katex/dist/katex.min.css?raw'
 import './style.css'
@@ -655,6 +659,54 @@ async function init(): Promise<void> {
   starredEmpty.className = 'md-reader__file-tree-starred-empty'
   const rootFileTree = document.createElement('div')
   fileTree.append(starredGroup, starredEmpty, rootFileTree)
+
+  function startTitleMarquee(row: HTMLElement): void {
+    const viewport = row.querySelector<HTMLElement>('.md-reader__file-tree-title-viewport')
+    const name = viewport?.querySelector<HTMLElement>('.md-reader__file-tree-name')
+    if (!viewport || !name) return
+    const overflow = name.scrollWidth - viewport.clientWidth
+    if (overflow <= 4) {
+      viewport.classList.remove('is-marquee')
+      return
+    }
+    const distance = Math.ceil(overflow) + 12
+    const duration = Math.max(2.6, Math.min(14, distance / 40))
+    name.style.setProperty('--mdr-marquee-distance', `-${distance}px`)
+    name.style.setProperty('--mdr-marquee-duration', `${duration.toFixed(2)}s`)
+    viewport.classList.add('is-marquee')
+  }
+
+  function stopTitleMarquee(row: HTMLElement): void {
+    const viewport = row.querySelector<HTMLElement>('.md-reader__file-tree-title-viewport')
+    if (!viewport) return
+    viewport.classList.remove('is-marquee')
+  }
+
+  fileTree.addEventListener('mouseover', (event) => {
+    const row = (event.target as Element | null)?.closest<HTMLElement>('.md-reader__file-tree-row')
+    if (!row) return
+    if (event.relatedTarget instanceof Node && row.contains(event.relatedTarget)) return
+    startTitleMarquee(row)
+  })
+
+  fileTree.addEventListener('mouseout', (event) => {
+    const row = (event.target as Element | null)?.closest<HTMLElement>('.md-reader__file-tree-row')
+    if (!row) return
+    if (event.relatedTarget instanceof Node && row.contains(event.relatedTarget)) return
+    stopTitleMarquee(row)
+  })
+
+  fileTree.addEventListener('focusin', (event) => {
+    const row = (event.target as Element | null)?.closest<HTMLElement>('.md-reader__file-tree-row')
+    if (row) startTitleMarquee(row)
+  })
+
+  fileTree.addEventListener('focusout', (event) => {
+    const row = (event.target as Element | null)?.closest<HTMLElement>('.md-reader__file-tree-row')
+    if (!row) return
+    if (event.relatedTarget instanceof Node && row.contains(event.relatedTarget)) return
+    stopTitleMarquee(row)
+  })
   const tocTree = document.createElement('div')
   tocTree.className = 'md-reader__side-toc'
   const tocList = document.createElement('ul')
@@ -1561,6 +1613,7 @@ async function init(): Promise<void> {
     if (starredOnly) return
     if (!q) {
       rootFileTree.querySelectorAll<HTMLElement>('.md-reader__file-tree-item').forEach((item) => item.hidden = false)
+      rootFileTree.querySelectorAll<HTMLElement>('.md-reader__file-tree-list').forEach(syncDateSectionHeaders)
       return
     }
     const list = rootFileTree.querySelector<HTMLElement>(':scope > .md-reader__file-tree-list')
@@ -1568,6 +1621,7 @@ async function init(): Promise<void> {
     await loadAllDirs(list)
     if (q !== fileTreeQuery || starredOnly || !rootFileTree.contains(list)) return
     list.querySelectorAll<HTMLElement>('.md-reader__file-tree-item').forEach((item) => filterFileTreeItem(item, q))
+    rootFileTree.querySelectorAll<HTMLElement>('.md-reader__file-tree-list').forEach(syncDateSectionHeaders)
   }
 
   function filterFileTreeItem(item: HTMLElement, query: string): void {
@@ -1658,17 +1712,70 @@ async function init(): Promise<void> {
     sortButton.title = `Sort by ${fileTreeSort === 'mtime' ? 'name' : 'latest modification'}`
   }
 
+  function syncDateSectionHeaders(list: HTMLElement): void {
+    const visibleGroups = new Set<string>()
+    list.querySelectorAll<HTMLElement>(':scope > .md-reader__file-tree-item--file[data-date-group]').forEach((item) => {
+      if (!item.hidden && item.dataset.dateGroup) visibleGroups.add(item.dataset.dateGroup)
+    })
+    list.querySelectorAll<HTMLElement>(':scope > .md-reader__file-tree-date-header').forEach((header) => {
+      header.hidden = !header.dataset.dateGroup || !visibleGroups.has(header.dataset.dateGroup)
+    })
+  }
+
+  function updateFileRowTime(row: HTMLElement, entry: FileTreeEntry, mode: FileTreeSort = fileTreeSort): void {
+    const timeEl = row.querySelector<HTMLElement>('.md-reader__file-tree-time')
+    if (!timeEl) return
+    const ts = getEntryDisplayTimestampMs(entry, mode)
+    timeEl.textContent = ts !== undefined ? formatEntryTime(ts) : ''
+  }
+
+  function layoutDirectoryList(list: HTMLElement, rows: Map<FileTreeEntry, HTMLElement>, mode: FileTreeSort): void {
+    const sorted = sortFileTreeEntries([...rows.keys()], mode)
+    const groupByDate = shouldGroupFileTreeByDate(sorted, mode)
+    const now = new Date()
+    const fragment = document.createDocumentFragment()
+    let currentGroupKey: string | undefined
+
+    for (const entry of sorted) {
+      const row = rows.get(entry)
+      if (!row) continue
+      if (entry.type === 'file') {
+        updateFileRowTime(row, entry, mode)
+        if (groupByDate) {
+          const ts = getEntryDisplayTimestampMs(entry, mode)
+          const groupKey = ts !== undefined ? formatDateGroupKey(ts) : 'undated'
+          if (groupKey !== currentGroupKey) {
+            currentGroupKey = groupKey
+            const header = document.createElement('li')
+            header.className = 'md-reader__file-tree-date-header'
+            header.dataset.dateGroup = groupKey
+            header.setAttribute('role', 'presentation')
+            header.textContent = ts !== undefined ? formatDateSectionLabel(ts, now) : 'Other'
+            fragment.append(header)
+          }
+          row.dataset.dateGroup = groupKey
+        } else {
+          delete row.dataset.dateGroup
+        }
+      }
+      fragment.append(row)
+    }
+
+    list.replaceChildren(fragment)
+    syncDateSectionHeaders(list)
+  }
+
   function applyFileTreeSort(mode: FileTreeSort): void {
     fileTreeSort = mode
     updateSortButton()
     fileTree.querySelectorAll<HTMLElement>('.md-reader__file-tree-list').forEach((list) => {
       const rows = directoryRows.get(list)
       if (!rows) return
-      for (const [index, entry] of sortFileTreeEntries([...rows.keys()], mode).entries()) {
-        const row = rows.get(entry)!
-        const current = list.children[index]
-        if (row !== current) list.insertBefore(row, current ?? null)
-      }
+      layoutDirectoryList(list, rows, mode)
+    })
+    starredList.querySelectorAll<HTMLElement>('.md-reader__file-tree-item--file[data-file-url]').forEach((row) => {
+      const url = row.dataset.fileUrl
+      if (url) updateFileRowTime(row, sessionFile(url), mode)
     })
   }
 
@@ -1749,26 +1856,26 @@ async function init(): Promise<void> {
     }
 
     const rows = new Map<FileTreeEntry, HTMLElement>()
-    const fragment = document.createDocumentFragment()
     const cachedFiles: FileTreeEntry[] = []
     for (const entry of sortFileTreeEntries(entries, fileTreeSort)) {
       const url = normalizeFileURL(entry.url)
       if (entry.type === 'file') listedFiles.set(url, entry)
       const row = renderFileTreeEntry(entry)
       rows.set(entry, row)
-      fragment.append(row)
       if (entry.type === 'file') {
         if (isJsonlFileURL(url)) {
           if (getCachedSessionTitle(sessionTitleCache, entry)) cachedFiles.push(entry)
           if (starredSessionRows.has(url)) refreshSessionTitleRows(url)
         } else if (starredFiles[url]) {
-          const pinnedLink = starredList.querySelector<HTMLAnchorElement>(`[data-file-url="${CSS.escape(url)}"] a`)
+          const pinnedRow = starredList.querySelector<HTMLElement>(`[data-file-url="${CSS.escape(url)}"]`)
+          const pinnedLink = pinnedRow?.querySelector<HTMLAnchorElement>('a')
           if (pinnedLink) pinnedLink.title = fileTreeTooltip(entry, true)
+          if (pinnedRow) updateFileRowTime(pinnedRow, entry)
         }
       }
     }
     directoryRows.set(list, rows)
-    list.append(fragment)
+    layoutDirectoryList(list, rows, fileTreeSort)
     if (cachedFiles.length) void sidebarStore.touchSessionTitles(cachedFiles).catch(() => {})
   }
 
@@ -1817,14 +1924,8 @@ async function init(): Promise<void> {
     const title = cached?.title || (pinned ? starredFiles[normalizeFileURL(file.url)]?.title : undefined)
     const link = row.querySelector('a')!
     link.title = [title, fileTreeTooltip(file, pinned)].filter(Boolean).join('\n')
-    link.classList.toggle('md-reader__file-tree-session', !!title)
     link.querySelector('.md-reader__file-tree-name')!.textContent = title || file.name
-    const meta = link.querySelector<HTMLElement>('.md-reader__file-tree-meta')!
-    meta.hidden = !title
-    if (title) {
-      meta.querySelector('.md-reader__file-tree-filename')!.textContent = file.name
-      meta.querySelector('.md-reader__file-tree-size')!.textContent = file.sizeText || formatBytes(file.sizeBytes ?? cached?.sizeBytes)
-    }
+    updateFileRowTime(row, file)
     unobserveTitleRow(row)
     if (!cached && !pageHidden && isLocalFileUrl(file.url)) titleObserver?.observe(row)
   }
@@ -1839,6 +1940,8 @@ async function init(): Promise<void> {
         const wasHidden = row.hidden
         filterFileTreeItem(row, fileTreeQuery)
         if (row.hidden !== wasHidden) {
+          const parentList = row.parentElement
+          if (parentList?.classList.contains('md-reader__file-tree-list')) syncDateSectionHeaders(parentList)
           for (let dir = row.parentElement?.closest<HTMLElement>('[data-dir-url]'); dir; dir = dir.parentElement?.closest<HTMLElement>('[data-dir-url]')) {
             filterFileTreeItem(dir, fileTreeQuery)
           }
@@ -1924,14 +2027,8 @@ async function init(): Promise<void> {
     }
   }
 
-  function parsedSessionTitle(session: Session): SessionTitle | undefined {
-    const explicit = session.meta.title?.trim()
-    const summary = explicit || session.turns.find((turn) => turn.summary.trim())?.summary.trim()
-    return summary ? { title: summary, source: explicit ? 'explicit' : 'first-user', harness: session.meta.harness } : undefined
-  }
-
   async function backfillSessionTitle(url: string, session: Session, { refresh = false } = {}): Promise<void> {
-    const title = parsedSessionTitle(session)
+    const title = extractSessionTitleFromSession(session)
     if (!title || !isLocalFileUrl(url)) return
     const raw = currentRaw
     const file = await findSessionFile(url, listedFiles, refresh ? undefined : readSessionDirectoryMetadata)
@@ -1951,8 +2048,7 @@ async function init(): Promise<void> {
     const link = document.createElement('a')
     link.href = url
     const fileIcon = isSession ? 'J' : 'M'
-    const subtitle = isSession ? '<span class="md-reader__file-tree-meta" hidden><span class="md-reader__file-tree-filename"></span><span class="md-reader__file-tree-size"></span></span>' : ''
-    link.innerHTML = `<span class="md-reader__file-tree-icon" aria-hidden="true">${fileIcon}</span><span class="md-reader__file-tree-label"><span class="md-reader__file-tree-name"></span>${subtitle}</span>`
+    link.innerHTML = `<span class="md-reader__file-tree-icon" aria-hidden="true">${fileIcon}</span><span class="md-reader__file-tree-title-viewport"><span class="md-reader__file-tree-name"></span></span><span class="md-reader__file-tree-time"></span>`
     setFileTreeItemActive(item, link, url === currentFileURL)
     link.addEventListener('click', (event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -1975,7 +2071,7 @@ async function init(): Promise<void> {
         if (starredFiles[url]) await sidebarStore.unstarFile(url)
         else {
           const file = sessionFile(url)
-          const activeTitle = currentFileURL === url && currentSession ? parsedSessionTitle(currentSession) : undefined
+          const activeTitle = currentFileURL === url && currentSession ? extractSessionTitleFromSession(currentSession) : undefined
           const title = activeTitle ? resolveSessionTitle(sessionTitleCache, file, activeTitle).title : cachedTitleForRow(file)?.title
           await sidebarStore.starFile({ url, name: entry.name, mtime: file.mtime, sizeBytes: file.sizeBytes, title })
         }
@@ -1994,6 +2090,7 @@ async function init(): Promise<void> {
     } else {
       link.title = fileTreeTooltip(entry, pinned)
       link.querySelector('.md-reader__file-tree-name')!.textContent = entry.name
+      updateFileRowTime(item, entry)
     }
     return item
   }
