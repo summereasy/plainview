@@ -80,7 +80,7 @@ watch(() => data.value.language, (v) => { if (v) updateStorage('language', v) })
 <template>
   <div class="max-w-2xl mx-auto px-4 py-8" v-if="!loading">
     <div class="mb-6">
-      <h1 class="text-2xl font-bold m-0">md-viewer Settings</h1>
+      <h1 class="text-2xl font-bold m-0">Plainview Settings</h1>
       <p class="text-sm text-gray-500 mt-1">v1.0.0 · MIT License</p>
     </div>
 
@@ -189,11 +189,10 @@ watch(() => data.value.language, (v) => { if (v) updateStorage('language', v) })
     <!-- About -->
     <TCard title="About" class="mb-4">
       <div class="text-sm text-gray-500 space-y-1">
-        <p>md-viewer — read Markdown files in your browser.</p>
-        <p>Independent open-source fork based on the original MIT-licensed project by <strong>Bener</strong>.</p>
+        <p>Plainview — read Markdown, plain text, and Agent Harness JSONL logs in your browser.</p>
         <p>
           <a
-            href="https://github.com/summereasy/md-reader"
+            href="https://github.com/summereasy/plainview"
             target="_blank"
             class="text-blue-500"
           >

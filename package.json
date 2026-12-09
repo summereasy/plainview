@@ -1,21 +1,22 @@
 {
-  "name": "md-viewer",
+  "name": "plainview",
   "version": "3.0.3",
   "private": true,
   "type": "module",
   "author": "summereasy",
   "license": "MIT",
-  "description": "An independent open-source Markdown viewer extension for Chromium browsers",
-  "homepage": "https://github.com/summereasy/md-reader",
+  "description": "Open-source Chromium extension for reading Markdown, text, and Agent Harness JSONL session logs",
+  "homepage": "https://github.com/summereasy/plainview",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/summereasy/md-reader.git"
+    "url": "git+https://github.com/summereasy/plainview.git"
   },
   "keywords": [
-    "md-viewer",
+    "plainview",
     "markdown",
-    "markdown viewer",
-    "chrome extension"
+    "jsonl",
+    "agent-trace",
+    "chrome-extension"
   ],
   "scripts": {
     "dev": "vite",

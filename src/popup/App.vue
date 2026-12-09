@@ -57,7 +57,7 @@ function openOptions(): void {
 }
 
 function openGitHub(): void {
-  chrome.tabs.create({ url: 'https://github.com/summereasy/md-reader' })
+  chrome.tabs.create({ url: 'https://github.com/summereasy/plainview' })
 }
 
 function togglePlugin(plugin: MdPlugin): void {
@@ -96,8 +96,8 @@ watch(
       <div class="popup__brand">
         <img src="../assets/logo-stroke.png" alt="" class="popup__logo">
         <div>
-          <h1>md-viewer</h1>
-          <p>Open-source Markdown viewer</p>
+          <h1>Plainview</h1>
+          <p>Markdown &amp; Agent JSONL viewer</p>
         </div>
       </div>
       <button type="button" class="popup__link" @click="openGitHub">GitHub</button>

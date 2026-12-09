@@ -1,7 +1,6 @@
 ## about this project
 
-This is a chrome extension for open markdown files in the browser.
-Basically it is forked from last commit of `md-reader/md-reader` (before it is close sourced), and we start from there.
+Plainview is an open-source Chromium browser extension for reading Markdown, plain text, and Agent Harness `.jsonl` session logs directly in the browser.
 
 For more info, read the README file in this repo.
 

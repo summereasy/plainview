@@ -1,6 +1,6 @@
 {
-  "ext_name": { "message": "md-viewer" },
-  "ext_desc": { "message": "開源的瀏覽器 Markdown 閱讀擴充功能。" },
+  "ext_name": { "message": "Plainview" },
+  "ext_desc": { "message": "在瀏覽器中閱讀 Markdown、純文字與 Agent Harness JSONL 會話日誌的開源擴充功能。" },
   "command_toggle_side": { "message": "切換側邊欄" },
   "command_toggle_centered": { "message": "切換居中" },
   "command_toggle_refresh": { "message": "切換自動刷新" },

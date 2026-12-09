@@ -1,6 +1,6 @@
 # Create Theme
 
-You are helping add a new color theme to the md-reader Chrome extension.
+You are helping add a new color theme to the Plainview Chrome extension.
 
 The user will provide a color palette — it may be an image file, a markdown/text file, or a hex color list. Read or view it first, then implement the theme end-to-end.
 

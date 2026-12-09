@@ -6,7 +6,7 @@
   "manifest_version": 3,
   "description": "__MSG_ext_desc__",
   "default_locale": "en",
-  "homepage_url": "https://github.com/summereasy/md-reader",
+  "homepage_url": "https://github.com/summereasy/plainview",
   "icons": {
     "16": "assets/logo-stroke.png",
     "24": "assets/logo-stroke.png",

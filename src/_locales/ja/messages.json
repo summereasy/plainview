@@ -1,6 +1,6 @@
 {
-  "ext_name": { "message": "md-viewer" },
-  "ext_desc": { "message": "ブラウザ向けのオープンソース Markdown ビューアです。" },
+  "ext_name": { "message": "Plainview" },
+  "ext_desc": { "message": "ブラウザで Markdown・テキスト・Agent Harness JSONL ログを閲覧するオープンソース拡張機能。" },
   "command_toggle_side": { "message": "サイドバーの切り替え" },
   "command_toggle_centered": { "message": "中央揃えの切り替え" },
   "command_toggle_refresh": { "message": "自動更新の切り替え" },

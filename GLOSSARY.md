@@ -1,4 +1,4 @@
-# md-viewer
+# Plainview
 
 在浏览器中直接阅读本地与远程 Markdown、纯文本及 Agent Harness 会话日志的 Chromium 扩展。
 

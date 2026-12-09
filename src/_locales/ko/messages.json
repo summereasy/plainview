@@ -1,6 +1,6 @@
 {
-  "ext_name": { "message": "md-viewer" },
-  "ext_desc": { "message": "브라우저용 오픈소스 Markdown 뷰어입니다." },
+  "ext_name": { "message": "Plainview" },
+  "ext_desc": { "message": "브라우저에서 Markdown, 텍스트 및 Agent Harness JSONL 세션 로그를 읽는 오픈소스 확장 프로그램입니다." },
   "command_toggle_side": { "message": "사이드바 전환" },
   "command_toggle_centered": { "message": "중앙 정렬 전환" },
   "command_toggle_refresh": { "message": "자동 새로고침 전환" },

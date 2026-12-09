@@ -1,10 +1,10 @@
 {
   "ext_name": {
-    "message": "md-viewer",
-    "description": "Preview markdown files in your browser."
+    "message": "Plainview",
+    "description": "Preview Markdown, text, and Agent Harness JSONL files in your browser."
   },
   "ext_desc": {
-    "message": "An open-source Markdown viewer for your browser."
+    "message": "Read Markdown, plain text, and Agent Harness JSONL session logs directly in your browser."
   },
   "command_toggle_side": {
     "message": "Toggle sidebar"

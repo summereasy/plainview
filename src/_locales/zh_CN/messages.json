@@ -1,10 +1,10 @@
 {
   "ext_name": {
-    "message": "md-viewer",
-    "description": "在浏览器中预览 Markdown 文件。"
+    "message": "Plainview",
+    "description": "在浏览器中预览 Markdown、纯文本与 Agent Harness JSONL 会话日志。"
   },
   "ext_desc": {
-    "message": "开源的浏览器 Markdown 阅读扩展。"
+    "message": "在浏览器中阅读 Markdown、纯文本与 Agent Harness JSONL 会话日志的开源扩展。"
   },
   "command_toggle_side": {
     "message": "切换侧边栏"
