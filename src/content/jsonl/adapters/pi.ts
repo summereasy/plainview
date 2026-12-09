@@ -12,9 +12,12 @@ import type {
 } from '../types'
 import {
   addTokenStats,
+  asNumber,
+  asString,
   extractFirstLineSummary,
   formatTokens,
   getByteLength,
+  isRecord,
   mergeSourceLines,
   normalizeMediaUri,
   stringifyToolArgs,
@@ -28,17 +31,14 @@ const PROTOCOL_NOISE_TYPES = new Set([
   'label',
 ])
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v)
-}
-
-function asString(v: unknown): string | undefined {
-  return typeof v === 'string' ? v : undefined
-}
-
-function asNumber(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
-}
+const PI_DISTINCT_ENTRY_TYPES = new Set([
+  ...PROTOCOL_NOISE_TYPES,
+  'session_info',
+  'model_change',
+  'compaction',
+  'branch_summary',
+  'custom_message',
+])
 
 function extractPiContent(content: unknown): { text: string; media: MediaAttachment[] } {
   if (typeof content === 'string') {
@@ -125,8 +125,26 @@ export const piAdapter: HarnessAdapter = {
     const first = sampleRecords[0]?.obj
     if (!first || first.type !== 'session') return false
     if ('harness' in first) return false
+
+    const rest = sampleRecords.slice(1)
+    // Never claim files whose message records carry a top-level string role (HF STS style)
+    if (
+      rest.some(
+        ({ obj }) =>
+          obj.type === 'message' && typeof obj.role === 'string' && !isRecord(obj.message),
+      )
+    ) {
+      return false
+    }
+
     if (typeof first.version === 'number') return true
-    return typeof first.cwd === 'string' && typeof first.id === 'string'
+
+    return rest.some(({ obj }) => {
+      if (obj.type === 'message' && isRecord(obj.message)) return true
+      if ('parentId' in obj) return true
+      const recType = asString(obj.type)
+      return Boolean(recType && PI_DISTINCT_ENTRY_TYPES.has(recType))
+    })
   },
 
   parse(input: ParseInput): Session {

@@ -426,12 +426,21 @@ export default function initContentScript(): void {
 // Also expose via global for dynamic import without export issues
 ;(window as any).__mdReaderInit = initContentScript
 
+function registerReloadOnlyListener(): void {
+  chrome.runtime.onMessage.addListener((msg: { action?: string }) => {
+    if (msg?.action === 'reload') {
+      window.location.reload()
+    }
+  })
+}
+
 async function init(): Promise<void> {
   const rawData = await storage.get()
   const data = getDefaultData(rawData)
   console.log('[md-reader] init — data:', JSON.stringify({ enable: data.enable, enableJsonlViewer: data.enableJsonlViewer, colorMode: data.colorMode, plugins: data.mdPlugins?.length }))
   updateSplashTheme(data)
   if (!data.enable) {
+    registerReloadOnlyListener()
     removeSplash()
     return
   }
@@ -448,11 +457,13 @@ async function init(): Promise<void> {
   // If disabled or unrecognized, exit cleanly and leave native browser <pre> untouched.
   if (!queryFileURL && isJsonlFileURL(currentFileURL)) {
     if (data.enableJsonlViewer === false) {
+      registerReloadOnlyListener()
       removeSplash()
       return
     }
     initialSession = parseJsonlSession(mdRaw, { filename: getFileName(currentFileURL) })
     if (!initialSession) {
+      registerReloadOnlyListener()
       removeSplash()
       return
     }
@@ -740,16 +751,14 @@ async function init(): Promise<void> {
   sideScroll.addEventListener('mouseenter', () => { sideHover = true })
   sideScroll.addEventListener('mouseleave', () => { sideHover = false })
 
-  document.addEventListener('scroll', throttle(() => {
+  function syncActiveTocItem(force = false): void {
     const scrollTop = document.documentElement.scrollTop
-    topBtn.style.display = scrollTop >= 640 ? '' : 'none'
-
     for (let i = 0; i < headEls.length; i++) {
       let sectionTop = -20
       const next = headEls[i + 1]
       if (next) sectionTop += next.offsetTop
       const hit = sectionTop <= 0 || sectionTop > scrollTop
-      if (hit && (targetIdx !== i || reloading)) {
+      if (hit && (targetIdx !== i || reloading || force)) {
         if (targetIdx !== null && sideLis[targetIdx]) {
           sideLis[targetIdx].classList.remove(CN.SIDE_ACTIVE)
         }
@@ -757,11 +766,17 @@ async function init(): Promise<void> {
         targetIdx = i
         if (target) {
           target.classList.add(CN.SIDE_ACTIVE)
-          if (!sideHover) target.scrollIntoView?.({ block: 'nearest' })
+          if (!sideHover && !force) target.scrollIntoView?.({ block: 'nearest' })
         }
       }
       if (hit) break
     }
+  }
+
+  document.addEventListener('scroll', throttle(() => {
+    const scrollTop = document.documentElement.scrollTop
+    topBtn.style.display = scrollTop >= 640 ? '' : 'none'
+    syncActiveTocItem()
   }, 100))
 
   document.addEventListener('keydown', (event) => {
@@ -816,7 +831,7 @@ async function init(): Promise<void> {
             if (parsed) {
               currentRaw = res
               currentSession = parsed
-              sessionController.update(parsed, res)
+              sessionController.update(parsed)
               renderRaw(res)
               renderToc()
               if (rawPre) rawPre.textContent = res
@@ -943,8 +958,6 @@ async function init(): Promise<void> {
           sessionController = mountSessionView({
             container: mdContent,
             session: parsed,
-            rawText: raw,
-            filename: getFileName(fileUrl),
             initialState: prevState,
             renderMarkdown: sessionMdRender,
             highlightCode,
@@ -979,7 +992,12 @@ async function init(): Promise<void> {
       rawContent.hidden = false
       mdContent.hidden = true
       rawBtn.setAttribute('aria-pressed', 'true')
-      showToast('Unrecognized JSONL format — displaying raw file', 'info')
+      showToast(
+        data.enableJsonlViewer === false
+          ? 'JSONL Session Viewer is disabled — displaying raw file'
+          : 'Unrecognized JSONL format — displaying raw file',
+        'info',
+      )
       return
     }
 
@@ -1004,14 +1022,26 @@ async function init(): Promise<void> {
       showToast(`Invalid sibling file: ${filename}`, 'error')
       return
     }
-    const raw = await readLocalText(siblingUrl, 'readFile')
+    const raw = await readLocalText(siblingUrl, 'readFile', { skipSwFallback: true })
     if (raw === undefined) {
       showToast(`File not found: ${filename}`, 'error')
       return
     }
-    currentFileURL = normalizeFileURL(siblingUrl)
-    currentRaw = raw
-    renderCurrentDocument(raw, currentFileURL)
+    const normalizedSiblingUrl = normalizeFileURL(siblingUrl)
+    if (isJsonlFileURL(normalizedSiblingUrl)) {
+      const parsed = parseJsonlSession(raw, { filename: getFileName(normalizedSiblingUrl) })
+      if (!parsed) {
+        showToast(`Unable to load session from ${filename}`, 'error')
+        return
+      }
+      currentFileURL = normalizedSiblingUrl
+      currentRaw = raw
+      renderCurrentDocument(raw, currentFileURL, { preParsedSession: parsed })
+    } else {
+      currentFileURL = normalizedSiblingUrl
+      currentRaw = raw
+      renderCurrentDocument(raw, currentFileURL)
+    }
     renderRaw(raw)
     renderToc()
     updateFileTreeActive(currentFileURL)
@@ -1280,9 +1310,12 @@ async function init(): Promise<void> {
   }
 
   function refreshSessionHeadEls(): void {
+    sideLis.forEach((li) => li.classList.remove(CN.SIDE_ACTIVE))
     headEls = Array.from(mdContent.querySelectorAll<HTMLElement>('.mdr-jsonl-turn[data-turn-index]'))
     sideLis = Array.from(tocList.querySelectorAll<HTMLElement>('.md-reader__toc-item'))
+    sideLis.forEach((li) => li.classList.remove(CN.SIDE_ACTIVE))
     targetIdx = null
+    syncActiveTocItem(true)
   }
 
   function renderToc(): void {

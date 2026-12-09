@@ -4,14 +4,11 @@ import {
   PAGINATION_TRIGGER_TURNS,
   renderItemDetailHtml,
   renderPaginationHtml,
+  renderRawDrawerHtml,
   renderSessionHtml,
   renderTurnsHtml,
 } from './render'
 import { formatSourceLinesLabel, sliceRawJsonForLines } from './utils'
-
-const COPY_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>`
-const SUCCESS_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>`
-const COPY_BTN_HTML = `<button type="button" class="md-reader__btn md-reader__btn--copy" title="Copy"><span class="md-reader__copy-icon">${COPY_SVG}</span><span class="md-reader__copy-success">${SUCCESS_SVG}</span></button>`
 
 export interface SessionViewState {
   showThinking: boolean
@@ -27,8 +24,6 @@ export interface SessionViewState {
 export interface MountSessionViewOptions {
   container: HTMLElement
   session: Session
-  rawText: string
-  filename?: string
   initialState?: Partial<SessionViewState>
   renderMarkdown: (md: string) => string
   highlightCode: (code: string, lang?: string) => string
@@ -43,7 +38,7 @@ export interface SessionViewController {
   getSession(): Session
   getState(): SessionViewState
   ensureTurnRendered(turnIndex: number): HTMLElement | null
-  update(session: Session, rawText: string): void
+  update(session: Session): void
   destroy(): void
 }
 
@@ -102,11 +97,9 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
       options.initialState?.followingDefaultBranch ?? isDefaultBranchId(currentSession, initialBranchId),
   }
 
-  function canLoadFullTranscript(): boolean {
-    if (currentSession.meta.harness !== 'agy') return false
-    if (!currentSession.meta.hasTruncatedFields) return false
-    if (!options.onOpenSiblingFile) return false
-    return /^transcript\.jsonl$/i.test(options.filename ?? '')
+  function getFullSessionFile(): string | undefined {
+    if (!options.onOpenSiblingFile) return undefined
+    return currentSession.meta.fullSessionFile
   }
 
   function hydrateDetails(detailsEl: HTMLDetailsElement, forceFullOutput = false): void {
@@ -149,7 +142,7 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
       lazyDetails: true,
       renderMarkdown: options.renderMarkdown,
       highlightCode: options.highlightCode,
-      canLoadFullTranscript: canLoadFullTranscript(),
+      fullSessionFile: getFullSessionFile(),
     })
 
     restoreOpenCards()
@@ -177,7 +170,7 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
         lazyDetails: true,
         renderMarkdown: options.renderMarkdown,
         highlightCode: options.highlightCode,
-        canLoadFullTranscript: canLoadFullTranscript(),
+        fullSessionFile: getFullSessionFile(),
       })
       turnsEl.insertAdjacentHTML('beforeend', html)
       if (openItemIds.size > 0) {
@@ -220,13 +213,12 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
       .filter((n) => Number.isInteger(n) && n > 0)
 
     const rawSlice = sliceRawJsonForLines(currentSession.rawLines, lineNumbers)
-    const highlighted = options.highlightCode(rawSlice, 'json')
     const label = formatSourceLinesLabel(lineNumbers)
 
     const drawer = document.createElement('div')
     drawer.className = 'mdr-jsonl-raw-drawer'
     drawer.dataset.forItem = itemId
-    drawer.innerHTML = `<div class="mdr-jsonl-raw-drawer-head"><span>Raw JSON (${label})</span><button type="button" class="mdr-jsonl-raw-close" aria-label="Close raw JSON">×</button></div><pre class="hljs-pre mdr-jsonl-raw-pre"><code class="hljs language-json" lang="json">${highlighted}</code>${COPY_BTN_HTML}</pre>`
+    drawer.innerHTML = renderRawDrawerHtml(rawSlice, label, options.highlightCode)
 
     itemEl.insertAdjacentElement('afterend', drawer)
     btn.classList.add('is-open')
@@ -336,7 +328,10 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
       } else if (action === 'load-full-transcript') {
         event.preventDefault()
         event.stopPropagation()
-        void options.onOpenSiblingFile?.('transcript_full.jsonl')
+        const fullFile = getFullSessionFile()
+        if (fullFile) {
+          void options.onOpenSiblingFile?.(fullFile)
+        }
       }
     }
   }
@@ -407,7 +402,7 @@ export function mountSessionView(options: MountSessionViewOptions): SessionViewC
       }
       return container.querySelector<HTMLElement>(`.mdr-jsonl-turn[data-turn-index="${turnIndex}"]`)
     },
-    update(nextSession: Session, _nextRawText: string) {
+    update(nextSession: Session) {
       currentSession = nextSession
       itemMap = buildItemIndex(currentSession)
       const nextPagination = resolveRenderedTurns(currentSession.turns.length, state)

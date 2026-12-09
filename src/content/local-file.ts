@@ -96,13 +96,24 @@ function sendToBackground(action: string, url: string): Promise<string | undefin
   })
 }
 
+export interface ReadLocalOptions {
+  /** file:// iframe 读取失败时不回退到 background Service Worker (例如探测可选兄弟文件是否存在) */
+  skipSwFallback?: boolean
+}
+
 // file:// 优先在扩展 iframe 上下文里读, 失败再回退到 background (可能留下一条
 // Not allowed 日志, 但保证功能可用)
-async function readLocal(url: string, mode: RequestMode, fallbackAction: string): Promise<string | undefined> {
+async function readLocal(
+  url: string,
+  mode: RequestMode,
+  fallbackAction: string,
+  options?: ReadLocalOptions,
+): Promise<string | undefined> {
   if (isLocalFileUrl(url)) {
     try {
       return await readInFrame(url, mode)
     } catch {
+      if (options?.skipSwFallback) return undefined
       // 回退到 background
     }
   }
@@ -114,8 +125,12 @@ async function readLocal(url: string, mode: RequestMode, fallbackAction: string)
 }
 
 /** 读取文本: file:// 走扩展 iframe, 其他协议仍走 background */
-export function readLocalText(url: string, fallbackAction: 'fetch' | 'readFile'): Promise<string | undefined> {
-  return readLocal(url, 'text', fallbackAction)
+export function readLocalText(
+  url: string,
+  fallbackAction: 'fetch' | 'readFile',
+  options?: ReadLocalOptions,
+): Promise<string | undefined> {
+  return readLocal(url, 'text', fallbackAction, options)
 }
 
 /** 读取二进制并转 data URI (本地图片内联导出用) */

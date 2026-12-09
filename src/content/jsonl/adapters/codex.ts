@@ -10,9 +10,12 @@ import type {
 } from '../types'
 import {
   addTokenStats,
+  asNumber,
+  asString,
   extractFirstLineSummary,
   formatDuration,
   getByteLength,
+  isRecord,
   mergeSourceLines,
   normalizeMediaUri,
   safeJsonParse,
@@ -41,18 +44,6 @@ const RESPONSE_ITEM_NOISE_TYPES = new Set([
   'ghost_snapshot',
   'configuration_update',
 ])
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v)
-}
-
-function asString(v: unknown): string | undefined {
-  return typeof v === 'string' ? v : undefined
-}
-
-function asNumber(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
-}
 
 function basenameOf(path: string): string {
   const parts = path.split(/[/\\]/)

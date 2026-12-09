@@ -142,8 +142,12 @@ describe('parseJsonlSession — detection & Pi adapter', () => {
     expect(session.meta.skippedMalformedCount).toBe(3)
     expect(session.meta.skippedMalformedLines).toEqual([3, 4, 7])
     expect(session.turns).toHaveLength(1)
-    expect(session.turns[0].items[0].sourceLines).toEqual([5])
-    expect(session.turns[0].items[1].sourceLines).toEqual([6])
+    expect(session.turns[0].items.map((i) => ({ kind: i.kind, lines: i.sourceLines }))).toEqual([
+      { kind: 'placeholder', lines: [3, 4] },
+      { kind: 'user', lines: [5] },
+      { kind: 'assistant', lines: [6] },
+      { kind: 'placeholder', lines: [7] },
+    ])
   })
 
   test('returns a valid Session with zero turns when Pi file has only header and protocol noise', () => {

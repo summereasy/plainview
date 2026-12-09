@@ -217,6 +217,53 @@ describe('parseJsonlSession — Agy adapter', () => {
     expect(fullUser.media![0].src).toBe('file:///workspace/demo/screenshots/startup.png')
     expect(fullUser.media![0].label).toBe('startup.png')
   })
+
+  test('clears stale pendingToolQueue on new PLANNER_RESPONSE to avoid off-by-one mispairing', () => {
+    const raw = [
+      '{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-04-02T12:00:00.000Z","content":"Run checks"}',
+      // Planner 1 queues 2 tool calls, but only 1 GENERIC result arrives before Planner 2 starts
+      '{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-04-02T12:00:01.000Z","tool_calls":[{"name":"tool_a","args":{"k":"a"}},{"name":"tool_b_dropped","args":{"k":"b"}}]}',
+      '{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-04-02T12:00:02.000Z","content":"output_for_a"}',
+      // Planner 2 queues 1 tool call, followed by its GENERIC result
+      '{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-04-02T12:00:03.000Z","tool_calls":[{"name":"tool_c","args":{"k":"c"}}]}',
+      '{"step_index":4,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-04-02T12:00:04.000Z","content":"output_for_c"}',
+    ].join('\n')
+
+    const session = parseJsonlSession(raw)!
+    const tools = session.turns[0].items.filter((i): i is ToolTraceItem => i.kind === 'tool')
+    expect(tools).toHaveLength(3)
+    expect(tools[0].toolName).toBe('tool_a')
+    expect(tools[0].outputText).toBe('output_for_a')
+    expect(tools[0].sourceLines).toEqual([2, 3])
+
+    expect(tools[1].toolName).toBe('tool_b_dropped')
+    expect(tools[1].outputText).toBeUndefined()
+    expect(tools[1].sourceLines).toEqual([2])
+
+    expect(tools[2].toolName).toBe('tool_c')
+    expect(tools[2].outputText).toBe('output_for_c')
+    expect(tools[2].sourceLines).toEqual([4, 5])
+  })
+
+  test('extracts the last closed <user_request> pair when outer instructions quote an example pair', () => {
+    const raw = JSON.stringify({
+      step_index: 0,
+      source: 'USER_EXPLICIT',
+      type: 'USER_INPUT',
+      status: 'DONE',
+      created_at: '2026-04-02T12:00:00.000Z',
+      content:
+        '<t3_code_instructions>Format example: <USER_REQUEST>Example prompt</USER_REQUEST></t3_code_instructions>\n<USER_REQUEST>\nActual user question\n</USER_REQUEST>',
+    })
+
+    const session = parseJsonlSession(raw)!
+    const userItem = session.turns[0].items.find((i): i is UserTraceItem => i.kind === 'user')!
+    expect(userItem.text).toBe('Actual user question')
+    expect(session.turns[0].summary).toBe('Actual user question')
+    const ph = session.turns[0].items.find((i): i is PlaceholderTraceItem => i.kind === 'placeholder')!
+    expect(ph.reason).toBe('system_injected')
+    expect(ph.detail).toContain('t3_code_instructions')
+  })
 })
 
 describe('renderSessionHtml — Agy full-transcript switch, media & error details', () => {
@@ -290,5 +337,35 @@ describe('renderSessionHtml — Agy full-transcript switch, media & error detail
     expect(detailHtml).toContain('1 failing test in parser.test.ts')
     expect(detailHtml).toContain('Command exited with status 1')
     expect(detailHtml).toContain('mdr-jsonl-error-body')
+  })
+
+  test('sets meta.fullSessionFile in Agy adapter and renders load-full button generically from meta.fullSessionFile without harness-specific UI logic', () => {
+    const compact = parseJsonlSession(readFixture('agy-compact.jsonl'), {
+      filename: '/logs/run-1/transcript.jsonl',
+    })!
+    expect(compact.meta.fullSessionFile).toBe('transcript_full.jsonl')
+
+    const full = parseJsonlSession(readFixture('agy-full.jsonl'), {
+      filename: 'transcript_full.jsonl',
+    })!
+    expect(full.meta.fullSessionFile).toBeUndefined()
+
+    // Generic Session (non-Agy) with custom fullSessionFile renders generic Load button
+    const genericTruncated = {
+      ...compact,
+      meta: {
+        ...compact.meta,
+        harness: 'codex' as const,
+        harnessLabel: 'Codex',
+        fullSessionFile: 'session_full.jsonl',
+      },
+    }
+    const html = renderSessionHtml(genericTruncated, {
+      mode: 'view',
+      renderMarkdown: makeMd(),
+      highlightCode,
+    })
+    expect(html).toContain('Load session_full.jsonl')
+    expect(html).not.toContain('Load transcript_full.jsonl')
   })
 })

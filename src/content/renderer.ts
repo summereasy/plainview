@@ -21,6 +21,11 @@ function escapeHtml(str: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function sanitizeClassToken(str: string): string {
+  return str.replace(/[^a-zA-Z0-9_-]/g, '')
 }
 // Lazy mermaid: outputs <div> placeholders; actual rendering is async in renderer-entry.
 export const mermaidBlocks: string[] = []
@@ -90,16 +95,19 @@ function initMarkdownIt({ config = {}, plugins = [...MD_PLUGINS], theme = 'light
     xhtmlOut: true,
     typographer: true,
     highlight(str: string, language: string) {
+      const safeLangAttr = language ? escapeHtml(language) : ''
       if (language && hljs.getLanguage(language)) {
         try {
           const highlighted = hljs.highlight(str, { language, ignoreIllegals: true }).value
-          return `<pre class="hljs-pre"><code class="hljs" lang="${language}">${highlighted}</code>${copyBtnHtml}</pre>`
+          return `<pre class="hljs-pre"><code class="hljs" lang="${safeLangAttr}">${highlighted}</code>${copyBtnHtml}</pre>`
         } catch {
           // fall through
         }
       }
       const code = escapeHtml(str)
-      return `<pre class="hljs-pre"><code class="hljs ${language || ''}">${code}</code>${copyBtnHtml}</pre>`
+      const safeLangClass = language ? sanitizeClassToken(language) : ''
+      const className = safeLangClass ? `hljs ${safeLangClass}` : 'hljs'
+      return `<pre class="hljs-pre"><code class="${className}">${code}</code>${copyBtnHtml}</pre>`
     },
     ...config,
   })

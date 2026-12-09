@@ -67,7 +67,7 @@ export function parseDirectoryListing(html: string, directoryURL: string): FileT
   return sortEntries(entries.length ? entries : parseChromeDirectoryListing(html, currentHref))
 }
 
-function isMarkdownFile(url: string): boolean {
+function isSupportedFile(url: string): boolean {
   return /\.(md|mdx|mdc|mkd|markdown|txt|jsonl)(?:[?#].*)?$/i.test(url)
 }
 
@@ -87,7 +87,7 @@ function parseAnchorDirectoryListing(doc: Document, currentHref: string): FileTr
       if (url.protocol !== 'file:' || url.href === currentHref) return null
 
       const isDirectory = url.pathname.endsWith('/')
-      if (!isDirectory && !isMarkdownFile(url.href)) return null
+      if (!isDirectory && !isSupportedFile(url.href)) return null
 
       const text = anchor.textContent?.trim().replace(/\/$/, '')
       const name = text || getFileName(url.href)
@@ -121,7 +121,7 @@ function parseChromeDirectoryListing(html: string, currentHref: string): FileTre
       }
 
       const isDirectory = rawType === '1'
-      if (url.protocol !== 'file:' || (!isDirectory && !isMarkdownFile(url.href))) {
+      if (url.protocol !== 'file:' || (!isDirectory && !isSupportedFile(url.href))) {
         return null
       }
 

@@ -2,6 +2,18 @@ import type { ParsedLine, TokenStats } from './types'
 
 const textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null
 
+export function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v)
+}
+
+export function asString(v: unknown): string | undefined {
+  return typeof v === 'string' ? v : undefined
+}
+
+export function asNumber(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+}
+
 /** Split raw JSONL text into lines, dropping a single trailing empty line caused by final newline. */
 export function splitLines(rawText: string): string[] {
   if (!rawText) return []
@@ -182,7 +194,6 @@ function pickFirstString(obj: Record<string, unknown>, keys: string[]): string |
 }
 
 export function summarizeTool(toolName: string, args?: unknown): string {
-  const lower = toolName.toLowerCase()
   if (typeof args === 'string') {
     const trimmed = args.trim()
     if (!trimmed) return toolName
@@ -255,7 +266,7 @@ export function summarizeTool(toolName: string, args?: unknown): string {
     if (keys.length) return keys.slice(0, 4).join(', ')
   }
 
-  return lower === toolName ? toolName : toolName
+  return toolName
 }
 
 export function stringifyToolArgs(args: unknown, toolName?: string): { text?: string; lang?: string } {

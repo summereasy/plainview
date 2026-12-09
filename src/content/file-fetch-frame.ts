@@ -38,6 +38,9 @@ function reply(message: FrameResponse): void {
 
 async function fetchText(url: string): Promise<string> {
   const res = await fetch(url)
+  if (!url.startsWith('file:') && !res.ok) {
+    throw new Error(`HTTP ${res.status} for ${url}`)
+  }
   return await res.text()
 }
 

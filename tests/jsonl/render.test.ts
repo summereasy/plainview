@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseJsonlSession } from '@/content/jsonl'
-import { renderSessionHtml, renderItemDetailHtml } from '@/content/jsonl/render'
+import { renderSessionHtml, renderItemDetailHtml, renderRawDrawerHtml } from '@/content/jsonl/render'
 import type { Session, ToolTraceItem } from '@/content/jsonl/types'
 import { createMarkdownRenderer, highlightCode, mermaidBlocks, resetMermaidBlocks } from '@/content/renderer'
 
@@ -108,6 +108,47 @@ describe('renderSessionHtml — safety, modes, filters & pagination', () => {
     expect(html).toContain('Horizontal rule kept')
     // Tool output is eagerly rendered in export mode and strictly escaped
     expect(html).toContain('&lt;img src=x onerror=alert(3)&gt;')
+  })
+
+  test('prevents XSS injection via malicious fenced code block language in view and export modes', () => {
+    const maliciousFence = '```x"><img/src=x/onerror=alert(1)>\nconsole.log("safe")\n```'
+    const session: Session = {
+      meta: {
+        harness: 'pi',
+        harnessLabel: 'Pi',
+        turnCount: 1,
+        totalLines: 1,
+        filteredProtocolCount: 0,
+        skippedMalformedCount: 0,
+      },
+      rawLines: ['{}'],
+      turns: [
+        {
+          index: 1,
+          id: 'turn-1',
+          summary: 'Fence XSS check',
+          items: [
+            {
+              kind: 'assistant',
+              id: 'a-xss',
+              text: maliciousFence,
+              sourceLines: [1],
+            },
+          ],
+        },
+      ],
+    }
+
+    for (const mode of ['view', 'export'] as const) {
+      const html = renderSessionHtml(session, {
+        mode,
+        renderMarkdown: makeSafeMdRenderer(),
+        highlightCode,
+      })
+      expect(html).not.toContain('<img')
+      expect(html).not.toContain('onerror=')
+      expect(html).toContain('console.log(&quot;safe&quot;)')
+    }
   })
 
   test('export mode eagerly populates details and strips raw buttons, toolbar, and system_injected placeholders', () => {
@@ -536,5 +577,86 @@ describe('renderSessionHtml — safety, modes, filters & pagination', () => {
     expect(html).toContain('data-mermaid-idx="0"')
     expect(html).toContain('data-mermaid-idx="1"')
     expect(mermaidBlocks).toHaveLength(2)
+  })
+
+  test('emits in-place malformed_line placeholders with sourceLines and raw button in view mode (and omits raw button in export mode)', () => {
+    const raw = [
+      '{"type":"session","version":3,"id":"sess-bad","timestamp":"2026-04-01T12:00:00.000Z","cwd":"/tmp"}',
+      '[1, 2, 3]',
+      '{"type":"message","id":"m1","parentId":null,"message":{"role":"user","content":"First turn"}}',
+      '{"type":"message","id":"m2","parentId":"m1","message":{"role":"assistant","content":[{"type":"text","text":"Reply 1"}]}}',
+      '{"broken_mid_turn',
+      '{"type":"message","id":"m3","parentId":"m2","message":{"role":"user","content":"Second turn"}}',
+      '{"broken_end_1',
+      '{"broken_end_2',
+    ].join('\n')
+
+    const session = parseJsonlSession(raw)!
+    expect(session.meta.skippedMalformedCount).toBe(4)
+    expect(session.meta.skippedMalformedLines).toEqual([2, 5, 7, 8])
+    expect(session.turns).toHaveLength(2)
+
+    const turn1Malformed = session.turns[0].items.filter(
+      (i) => i.kind === 'placeholder' && i.reason === 'malformed_line',
+    )
+    const turn2Malformed = session.turns[1].items.filter(
+      (i) => i.kind === 'placeholder' && i.reason === 'malformed_line',
+    )
+    expect(turn1Malformed.map((i) => i.sourceLines)).toEqual([[2], [5]])
+    expect(turn2Malformed.map((i) => i.sourceLines)).toEqual([[7, 8]])
+
+    const viewHtml = renderSessionHtml(session, {
+      mode: 'view',
+      renderMarkdown: makeSafeMdRenderer(),
+      highlightCode,
+    })
+    expect(viewHtml).toContain('mdr-jsonl-placeholder--malformed_line')
+    expect(viewHtml).toContain('data-raw-lines="2"')
+    expect(viewHtml).toContain('data-raw-lines="5"')
+    expect(viewHtml).toContain('data-raw-lines="7,8"')
+
+    const exportHtml = renderSessionHtml(session, {
+      mode: 'export',
+      renderMarkdown: makeSafeMdRenderer(),
+      highlightCode,
+    })
+    expect(exportHtml).toContain('mdr-jsonl-placeholder--malformed_line')
+    expect(exportHtml).not.toContain('mdr-jsonl-raw-btn')
+    expect(exportHtml).not.toContain('data-raw-lines=')
+
+    // Zero-turn session with malformed line must keep empty state intact
+    const zeroTurnRaw = [
+      '{"type":"session","version":3,"id":"sess-empty-bad","cwd":"/tmp"}',
+      '{"broken_only',
+    ].join('\n')
+    const zeroTurn = parseJsonlSession(zeroTurnRaw)!
+    expect(zeroTurn.turns).toHaveLength(0)
+    expect(zeroTurn.meta.skippedMalformedCount).toBe(1)
+    const zeroHtml = renderSessionHtml(zeroTurn, {
+      mode: 'view',
+      renderMarkdown: makeSafeMdRenderer(),
+    })
+    expect(zeroHtml).toContain('mdr-jsonl-empty')
+  })
+
+  test('skips syntax highlighting in raw JSON drawer when raw slice exceeds 50 KB', () => {
+    let highlightCalls = 0
+    const spyHighlight = (code: string, lang?: string) => {
+      highlightCalls++
+      return highlightCode(code, lang)
+    }
+
+    const smallHtml = renderRawDrawerHtml('{"ok":true}', 'L1', spyHighlight)
+    expect(highlightCalls).toBe(1)
+    expect(smallHtml).toContain('Raw JSON (L1)')
+    expect(smallHtml).toContain('language-json')
+
+    highlightCalls = 0
+    const hugeRaw = `{"data":"<script>x</script>${'A'.repeat(50 * 1024 + 16)}"}`
+    const hugeHtml = renderRawDrawerHtml(hugeRaw, 'L2', spyHighlight)
+    expect(highlightCalls).toBe(0)
+    expect(hugeHtml).toContain('Raw JSON (L2)')
+    expect(hugeHtml).not.toContain('<script>')
+    expect(hugeHtml).toContain('&lt;script&gt;x&lt;/script&gt;')
   })
 })

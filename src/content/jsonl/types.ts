@@ -42,7 +42,8 @@ export interface SessionMeta {
   skippedMalformedLines?: number[] // 1-based line numbers
   branches?: SessionBranch[] // Pi branching
   activeBranchId?: string // branch id or 'all'
-  hasTruncatedFields?: boolean // Agy compact truncation
+  hasTruncatedFields?: boolean // Session contains truncated fields
+  fullSessionFile?: string // Sibling file with untruncated full session
 }
 
 export interface BaseTraceItem {
@@ -173,5 +174,6 @@ export interface RenderSessionOptions {
   expandThresholdBytes?: number // default 50 * 1024 (50 KB)
   renderMarkdown: (md: string) => string
   highlightCode?: (code: string, lang?: string) => string
-  canLoadFullTranscript?: boolean // Agy transcript.jsonl -> transcript_full.jsonl button
+  fullSessionFile?: string // Optional override for sibling full-session filename (defaults to session.meta.fullSessionFile)
+  canLoadFullTranscript?: boolean // Backwards-compatible toggle (false suppresses sibling full-session actions)
 }

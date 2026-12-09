@@ -1,6 +1,6 @@
 import styleCss from './style.css?raw'
 import jsonlStyleCss from './jsonl/styles.css?raw'
-import { FONT_SIZE_MAP } from '@/shared/types'
+import { DARK_THEMES, FONT_SIZE_MAP } from '@/shared/types'
 import type { StorageData, FontSize } from '@/shared/types'
 import {
   buildHtmlDocument,
@@ -18,14 +18,9 @@ import { createMarkdownRenderer, highlightCode } from './renderer'
 import { renderSessionHtml } from './jsonl/render'
 import type { Session } from './jsonl/types'
 
-const DARK_EXPORT_THEMES = new Set<ExportTheme>([
-  'dark',
-  'nordic',
-  'catppuccin',
-  'tokyo-night',
-  'github-dark',
-  'everforest',
-])
+const DARK_EXPORT_THEMES = new Set<ExportTheme>(
+  DARK_THEMES.map((t) => themeFromDark(t.value)),
+)
 
 let exportMermaidSeq = 0
 
