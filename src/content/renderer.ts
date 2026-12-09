@@ -25,13 +25,13 @@ function escapeHtml(str: string): string {
 // Lazy mermaid: outputs <div> placeholders; actual rendering is async in renderer-entry.
 export const mermaidBlocks: string[] = []
 
-function lazyMermaidPlugin(md: any) {
+function lazyMermaidPlugin(md: any, targetBlocks: string[] = mermaidBlocks) {
   const renderer = md.renderer.rules.fence.bind(md.renderer.rules)
   md.renderer.rules.fence = (tokens: any[], idx: number, opts: any, env: any, self: any) => {
     const token = tokens[idx]
     if (token.info.trim() === 'mermaid') {
-      const blockIdx = mermaidBlocks.length
-      mermaidBlocks.push(token.content.trim())
+      const blockIdx = targetBlocks.length
+      targetBlocks.push(token.content.trim())
       return `<div class="mermaid-placeholder" data-mermaid-idx="${blockIdx}"></div>`
     }
     return renderer(tokens, idx, opts, env, self)
@@ -53,7 +53,7 @@ function getThemeMd(theme: ResolvedTheme): 'dark' | 'default' {
   return theme === 'dark' || theme === 'nordic' || theme === 'catppuccin' || theme === 'tokyo-night' || theme === 'github-dark' || theme === 'everforest' ? 'dark' : 'default'
 }
 
-type PluginFactory = (opts: { theme: ResolvedTheme }) => [unknown, ...unknown[]]
+type PluginFactory = (opts: { theme: ResolvedTheme; mermaidTarget?: string[] }) => [unknown, ...unknown[]]
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const PLUGINS: Record<string, any[] | PluginFactory> = {
@@ -63,7 +63,7 @@ const PLUGINS: Record<string, any[] | PluginFactory> = {
   Ins: [mIns],
   Abbr: [mAbbr],
   Katex: [mKatex, { strict: false, throwOnError: false }],
-  Mermaid: [lazyMermaidPlugin],
+  Mermaid: ({ mermaidTarget }) => [lazyMermaidPlugin, mermaidTarget ?? mermaidBlocks],
   Mark: [mMark],
   Deflist: [mDeflist],
   Footnote: [mFootnote],
@@ -77,11 +77,12 @@ export interface RenderOptions {
   config?: MdOptions
   plugins?: MdPlugin[]
   theme?: ResolvedTheme
+  mermaidTarget?: string[]
 }
 
 let mdInstance: MarkdownIt | null = null
 
-function initMarkdownIt({ config = {}, plugins = [...MD_PLUGINS], theme = 'light' }: RenderOptions = {}): MarkdownIt {
+function initMarkdownIt({ config = {}, plugins = [...MD_PLUGINS], theme = 'light', mermaidTarget }: RenderOptions = {}): MarkdownIt {
   const md = new MarkdownIt({
     html: true,
     breaks: false,
@@ -124,7 +125,7 @@ function initMarkdownIt({ config = {}, plugins = [...MD_PLUGINS], theme = 'light
     let plugin = PLUGINS[name]
     if (!plugin) continue
     if (typeof plugin === 'function') {
-      plugin = plugin({ theme })
+      plugin = plugin({ theme, mermaidTarget })
     }
     // plugin is always [PluginWithOptions, ...opts] at this point
     const [p, ...opts] = plugin as [any, ...any[]]

@@ -477,7 +477,7 @@ function renderTurn(turn: Turn, options: RenderSessionOptions, lazy: boolean): s
 }
 
 export function renderTurnsHtml(turns: Turn[], options: RenderSessionOptions): string {
-  const lazy = options.lazyDetails ?? options.mode === 'view'
+  const lazy = options.mode === 'export' ? false : (options.lazyDetails ?? true)
   return turns.map((t) => renderTurn(t, options, lazy)).join('')
 }
 
@@ -496,7 +496,7 @@ export function renderPaginationHtml(renderedCount: number, totalCount: number, 
 export function renderSessionHtml(session: Session, options: RenderSessionOptions): string {
   const mode = options.mode
 
-  let effectiveMaxTurns = options.maxTurns
+  let effectiveMaxTurns = mode === 'export' ? undefined : options.maxTurns
   if (effectiveMaxTurns == null && mode === 'view' && session.turns.length > PAGINATION_TRIGGER_TURNS) {
     effectiveMaxTurns = DEFAULT_PAGE_SIZE
   }
