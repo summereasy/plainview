@@ -766,6 +766,48 @@ body.md-reader .md-reader__markdown-content .katex-display::-webkit-scrollbar-th
   transition: padding 0.3s;
 }
 
+.md-reader__body--loading > :is(.md-reader__markdown-content, .md-reader__raw-content) {
+  display: none;
+}
+
+.md-reader__document-loading:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65em;
+  padding: 1rem;
+  color: var(--mdr-text-secondary);
+  font: 0.95rem/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.md-reader__body > .md-reader__document-loading {
+  padding-top: 5rem;
+}
+
+.md-reader__document-loading::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 1em;
+  height: 1em;
+  border: 2px solid var(--mdr-border);
+  border-top-color: var(--mdr-link);
+  border-radius: 50%;
+  animation: mdr-document-loading-spin 0.8s linear infinite;
+}
+
+@keyframes mdr-document-loading-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-reader__document-loading::before {
+    animation: none;
+  }
+}
+
 .md-reader__markdown-content {
   padding: 30px 70px 40px;
   margin: 0;
