@@ -1,7 +1,13 @@
+import type { FileTreeSort } from '../shared/types'
+
 export interface FileTreeEntry {
   name: string
   url: string
   type: 'directory' | 'file'
+  sizeBytes?: number
+  sizeText?: string
+  mtime?: number
+  mtimeText?: string
 }
 
 export function getParentDirectoryURL(fileURL: string): string | null {
@@ -61,10 +67,12 @@ export function getFileName(fileURL: string): string {
 }
 
 export function parseDirectoryListing(html: string, directoryURL: string): FileTreeEntry[] {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
   const currentHref = new URL(directoryURL).href
-  const entries = parseAnchorDirectoryListing(doc, currentHref)
-  return sortEntries(entries.length ? entries : parseChromeDirectoryListing(html, currentHref))
+  const entries = parseChromeDirectoryListing(html, currentHref)
+  if (entries.length) return sortFileTreeEntries(entries, 'name')
+
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  return sortFileTreeEntries(parseAnchorDirectoryListing(doc, currentHref), 'name')
 }
 
 function isSupportedFile(url: string): boolean {
@@ -104,14 +112,14 @@ function parseAnchorDirectoryListing(doc: Document, currentHref: string): FileTr
 
 function parseChromeDirectoryListing(html: string, currentHref: string): FileTreeEntry[] {
   const rows = html.matchAll(
-    /addRow\("((?:\\.|[^"\\])*)",\s*"((?:\\.|[^"\\])*)",\s*(\d)/g,
+    /\baddRow\(\s*"((?:\\.|[^"\\])*)",\s*"((?:\\.|[^"\\])*)",\s*([01])(?=\s*[,)]\s*)(?:\s*,\s*(-?\d+)\s*,\s*"((?:\\.|[^"\\])*)"(?:\s*,\s*(-?\d+)\s*,\s*"((?:\\.|[^"\\])*)")?)?/g,
   )
 
   return Array.from(rows)
-    .map(([, rawName, rawHref, rawType]) => {
+    .map(([, rawName, rawHref, rawType, rawSize, rawSizeText, rawMtime, rawMtimeText]) => {
       const name = parseJSONString(rawName).replace(/\/$/, '')
       const href = parseJSONString(rawHref)
-      if (!name || name === '..' || !href) return null
+      if (!name || name === '.' || name === '..' || !href) return null
 
       let url: URL
       try {
@@ -129,11 +137,18 @@ function parseChromeDirectoryListing(html: string, currentHref: string): FileTre
         url.pathname += '/'
       }
 
-      return {
+      const entry: FileTreeEntry = {
         name,
         url: url.href,
         type: isDirectory ? 'directory' : 'file',
-      } as FileTreeEntry
+      }
+      const size = Number(rawSize)
+      const mtime = Number(rawMtime)
+      if (Number.isFinite(size) && size >= 0) entry.sizeBytes = size
+      if (rawSizeText) entry.sizeText = parseJSONString(rawSizeText)
+      if (Number.isFinite(mtime) && (mtime !== 0 || rawMtimeText)) entry.mtime = mtime
+      if (rawMtimeText) entry.mtimeText = parseJSONString(rawMtimeText)
+      return entry
     })
     .filter(Boolean) as FileTreeEntry[]
 }
@@ -146,9 +161,14 @@ function parseJSONString(value: string): string {
   }
 }
 
-function sortEntries(entries: FileTreeEntry[]): FileTreeEntry[] {
-  return entries.sort((a, b) => {
+export function sortFileTreeEntries(entries: readonly FileTreeEntry[], mode: FileTreeSort): FileTreeEntry[] {
+  return [...entries].sort((a, b) => {
     if (a.type !== b.type) return a.type === 'directory' ? -1 : 1
+    if (mode === 'mtime' && a.mtime !== b.mtime) {
+      if (a.mtime === undefined) return 1
+      if (b.mtime === undefined) return -1
+      return b.mtime - a.mtime
+    }
     return a.name.localeCompare(b.name)
   })
 }
