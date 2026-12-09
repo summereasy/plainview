@@ -1,0 +1,465 @@
+import type {
+  AssistantTraceItem,
+  MediaAttachment,
+  MilestoneTraceItem,
+  PlaceholderTraceItem,
+  RenderItemDetailOptions,
+  RenderSessionOptions,
+  Session,
+  ThinkingTraceItem,
+  ToolTraceItem,
+  TraceItem,
+  Turn,
+  UserTraceItem,
+} from './types'
+import {
+  escapeHtml,
+  extractFirstLineSummary,
+  formatBytes,
+  formatDuration,
+  formatSourceLinesLabel,
+  formatTokens,
+  truncateTextByBytes,
+} from './utils'
+
+export const DEFAULT_EXPAND_THRESHOLD_BYTES = 50 * 1024
+export const PAGINATION_TRIGGER_TURNS = 80
+export const DEFAULT_PAGE_SIZE = 50
+
+const COPY_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>`
+const SUCCESS_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>`
+const COPY_BTN_HTML = `<button type="button" class="md-reader__btn md-reader__btn--copy" title="Copy"><span class="md-reader__copy-icon">${COPY_SVG}</span><span class="md-reader__copy-success">${SUCCESS_SVG}</span></button>`
+
+function renderCodeBlock(
+  code: string,
+  lang: string | undefined,
+  mode: 'view' | 'export',
+  highlight?: (code: string, lang?: string) => string,
+): string {
+  const safeLang = lang ? escapeHtml(lang) : ''
+  const inner = highlight ? highlight(code, lang) : escapeHtml(code)
+  const copyBtn = mode === 'view' ? COPY_BTN_HTML : ''
+  const langAttr = safeLang ? ` lang="${safeLang}"` : ''
+  const langClass = safeLang ? ` language-${safeLang}` : ''
+  return `<pre class="hljs-pre mdr-jsonl-code"><code class="hljs${langClass}"${langAttr}>${inner}</code>${copyBtn}</pre>`
+}
+
+function renderMediaList(media: MediaAttachment[] | undefined): string {
+  if (!media || media.length === 0) return ''
+  const parts = media.map((m) => {
+    const label = escapeHtml(m.label || m.alt || m.mimeType || 'Image')
+    if (!m.src) {
+      return `<div class="mdr-jsonl-media-missing">Image attachment (${label})</div>`
+    }
+    const safeSrc = escapeHtml(m.src)
+    const safeAlt = escapeHtml(m.alt || m.label || 'Image attachment')
+    return `<figure class="mdr-jsonl-media-item"><img class="mdr-jsonl-media-img" src="${safeSrc}" alt="${safeAlt}" loading="lazy" /><figcaption class="mdr-jsonl-media-cap">${label}</figcaption></figure>`
+  })
+  return `<div class="mdr-jsonl-media">${parts.join('')}</div>`
+}
+
+export function renderRawSourceButton(
+  sourceLines: number[],
+  itemId: string,
+  mode: 'view' | 'export',
+): string {
+  if (mode === 'export' || sourceLines.length === 0) return ''
+  const label = formatSourceLinesLabel(sourceLines)
+  const rawLinesAttr = sourceLines.join(',')
+  return `<button type="button" class="mdr-jsonl-raw-btn" data-raw-lines="${escapeHtml(rawLinesAttr)}" data-item-id="${escapeHtml(itemId)}" title="Inspect raw JSON (${escapeHtml(label)})">&lt;/&gt; <span class="mdr-jsonl-raw-lines">${escapeHtml(label)}</span></button>`
+}
+
+export function renderItemDetailHtml(item: TraceItem, options: RenderItemDetailOptions): string {
+  const threshold = options.expandThresholdBytes ?? DEFAULT_EXPAND_THRESHOLD_BYTES
+
+  if (item.kind === 'thinking') {
+    if (item.encrypted && !item.text.trim()) {
+      return `<div class="mdr-jsonl-encrypted-note">Encrypted reasoning — plaintext is not stored in this session log.</div>`
+    }
+    return `<pre class="mdr-jsonl-thinking-body">${escapeHtml(item.text)}</pre>`
+  }
+
+  if (item.kind === 'tool') {
+    const sections: string[] = []
+
+    if (item.argsText) {
+      sections.push(
+        `<div class="mdr-jsonl-tool-section"><div class="mdr-jsonl-tool-section-label">Input</div>${renderCodeBlock(
+          item.argsText,
+          item.argsLang,
+          options.mode,
+          options.highlightCode,
+        )}</div>`,
+      )
+    }
+
+    if (item.outputText !== undefined && item.outputText !== '') {
+      const check = options.fullOutput
+        ? { preview: item.outputText, truncated: false, totalBytes: item.outputBytes ?? item.outputText.length }
+        : truncateTextByBytes(item.outputText, threshold)
+
+      // Skip expensive syntax highlighting for huge or plain tool output; highlight short structured output
+      const shouldHighlight = !check.truncated && Boolean(item.outputLang) && check.totalBytes <= threshold
+      const codeHtml = renderCodeBlock(
+        check.preview,
+        item.outputLang,
+        options.mode,
+        shouldHighlight ? options.highlightCode : undefined,
+      )
+
+      const sizeTag = check.totalBytes ? ` <span class="mdr-jsonl-dim">(${escapeHtml(formatBytes(check.totalBytes))})</span>` : ''
+      const expandBar =
+        check.truncated && options.mode === 'view'
+          ? `<div class="mdr-jsonl-truncate-bar"><span>Output truncated at ${escapeHtml(formatBytes(threshold))} (total ${escapeHtml(formatBytes(check.totalBytes))})</span><button type="button" class="mdr-jsonl-expand-output" data-item-id="${escapeHtml(item.id)}">Show full output</button></div>`
+          : check.truncated
+            ? `<div class="mdr-jsonl-truncate-bar"><span>Output truncated at ${escapeHtml(formatBytes(threshold))} (total ${escapeHtml(formatBytes(check.totalBytes))})</span></div>`
+            : ''
+
+      sections.push(
+        `<div class="mdr-jsonl-tool-section"><div class="mdr-jsonl-tool-section-label">Output${sizeTag}</div>${codeHtml}${expandBar}</div>`,
+      )
+    } else if (item.errorMessage) {
+      sections.push(
+        `<div class="mdr-jsonl-tool-section mdr-jsonl-tool-section--error"><div class="mdr-jsonl-tool-section-label">Error</div><pre class="mdr-jsonl-error-body">${escapeHtml(item.errorMessage)}</pre></div>`,
+      )
+    }
+
+    if (item.media?.length) {
+      sections.push(`<div class="mdr-jsonl-tool-section">${renderMediaList(item.media)}</div>`)
+    }
+
+    if (!sections.length) {
+      return `<div class="mdr-jsonl-dim">No input or output recorded.</div>`
+    }
+    return sections.join('')
+  }
+
+  return ''
+}
+
+function formatTimestampShort(ts?: string): string {
+  if (!ts) return ''
+  const parsed = Date.parse(ts)
+  if (!Number.isFinite(parsed)) return ts
+  try {
+    return new Date(parsed).toLocaleString(undefined, {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    })
+  } catch {
+    return ts
+  }
+}
+
+function renderHeader(session: Session, options: RenderSessionOptions): string {
+  const { meta } = session
+  const pills: string[] = []
+
+  if (meta.model) {
+    pills.push(`<span class="mdr-jsonl-meta-pill" title="Model"><strong>Model</strong> ${escapeHtml(meta.model)}</span>`)
+  }
+  if (meta.cwd) {
+    pills.push(`<span class="mdr-jsonl-meta-pill mdr-jsonl-meta-pill--mono" title="Working directory">${escapeHtml(meta.cwd)}</span>`)
+  }
+  pills.push(`<span class="mdr-jsonl-meta-pill"><strong>Turns</strong> ${meta.turnCount}</span>`)
+
+  const tokText = formatTokens(meta.tokens)
+  if (tokText) {
+    pills.push(`<span class="mdr-jsonl-meta-pill" title="Token usage">${escapeHtml(tokText)}</span>`)
+  }
+
+  const durText = formatDuration(meta.durationMs)
+  if (durText) {
+    pills.push(`<span class="mdr-jsonl-meta-pill" title="Duration">${escapeHtml(durText)}</span>`)
+  }
+
+  if (meta.startedAt) {
+    pills.push(`<span class="mdr-jsonl-meta-pill mdr-jsonl-meta-pill--muted" title="${escapeHtml(meta.startedAt)}">${escapeHtml(formatTimestampShort(meta.startedAt))}</span>`)
+  }
+
+  if (meta.filteredProtocolCount > 0) {
+    pills.push(
+      `<span class="mdr-jsonl-meta-pill mdr-jsonl-meta-pill--muted">Filtered ${meta.filteredProtocolCount} protocol record${meta.filteredProtocolCount === 1 ? '' : 's'}</span>`,
+    )
+  }
+
+  if (meta.skippedMalformedCount > 0) {
+    pills.push(
+      `<span class="mdr-jsonl-meta-pill mdr-jsonl-meta-pill--warn">Skipped ${meta.skippedMalformedCount} malformed line${meta.skippedMalformedCount === 1 ? '' : 's'}</span>`,
+    )
+  }
+
+  const titleText = meta.title || (meta.sessionId ? `Session ${meta.sessionId}` : `${meta.harnessLabel} Session`)
+  const loadFullBtn =
+    options.mode === 'view' && meta.hasTruncatedFields && options.canLoadFullTranscript
+      ? `<button type="button" class="mdr-jsonl-action-btn mdr-jsonl-load-full-btn" data-action="load-full-transcript">Load transcript_full.jsonl</button>`
+      : ''
+
+  return `<header class="mdr-jsonl-header">
+  <div class="mdr-jsonl-header-top">
+    <span class="mdr-jsonl-badge mdr-jsonl-badge--harness">${escapeHtml(meta.harnessLabel)}</span>
+    <span class="mdr-jsonl-title">${escapeHtml(titleText)}</span>
+    ${loadFullBtn}
+  </div>
+  <div class="mdr-jsonl-meta-row">${pills.join('')}</div>
+</header>`
+}
+
+function renderToolbar(session: Session, options: RenderSessionOptions): string {
+  if (options.mode === 'export') return ''
+  const showThinking = options.showThinking !== false
+  const showTools = options.showTools !== false
+  const branches = session.meta.branches
+
+  let branchControl = ''
+  if (branches && branches.length > 1) {
+    const active = session.meta.activeBranchId
+    const branchOptions = branches
+      .map(
+        (b) =>
+          `<option value="${escapeHtml(b.id)}"${active === b.id ? ' selected' : ''}>${escapeHtml(b.label)} (${b.entryCount})${b.isDefault ? ' ★' : ''}</option>`,
+      )
+      .join('')
+    const allOption = `<option value="all"${active === 'all' ? ' selected' : ''}>All entries (linear)</option>`
+    branchControl = `<label class="mdr-jsonl-branch-wrap"><span>Branch</span><select class="mdr-jsonl-branch-select" data-action="select-branch">${branchOptions}${allOption}</select></label>`
+  }
+
+  return `<div class="mdr-jsonl-toolbar">
+  <div class="mdr-jsonl-toolbar-group">
+    <button type="button" class="mdr-jsonl-chip${showThinking ? ' is-active' : ''}" data-filter="thinking" aria-pressed="${showThinking}">Thinking</button>
+    <button type="button" class="mdr-jsonl-chip${showTools ? ' is-active' : ''}" data-filter="tools" aria-pressed="${showTools}">Tools</button>
+  </div>
+  <div class="mdr-jsonl-toolbar-group">
+    <button type="button" class="mdr-jsonl-chip" data-action="expand-all">Expand all</button>
+    <button type="button" class="mdr-jsonl-chip" data-action="collapse-all">Collapse all</button>
+    ${branchControl}
+  </div>
+</div>`
+}
+
+function renderUserItem(item: UserTraceItem, options: RenderSessionOptions): string {
+  const bodyHtml = item.text.trim() ? options.renderMarkdown(item.text) : ''
+  const rawBtn = renderRawSourceButton(item.sourceLines, item.id, options.mode)
+  const truncatedBadge = item.truncated ? `<span class="mdr-jsonl-pill mdr-jsonl-pill--warn">Truncated</span>` : ''
+  return `<div class="mdr-jsonl-item mdr-jsonl-item--user" data-item-id="${escapeHtml(item.id)}" data-item-kind="user">
+  <div class="mdr-jsonl-item-head">
+    <span class="mdr-jsonl-role mdr-jsonl-role--user">User</span>
+    ${truncatedBadge}
+    <span class="mdr-jsonl-head-spacer"></span>
+    ${rawBtn}
+  </div>
+  ${bodyHtml ? `<div class="mdr-jsonl-markdown">${bodyHtml}</div>` : ''}
+  ${renderMediaList(item.media)}
+</div>`
+}
+
+function renderAssistantItem(item: AssistantTraceItem, options: RenderSessionOptions): string {
+  const bodyHtml = item.text.trim() ? options.renderMarkdown(item.text) : ''
+  const rawBtn = renderRawSourceButton(item.sourceLines, item.id, options.mode)
+  const chips: string[] = []
+  if (item.model) chips.push(`<span class="mdr-jsonl-pill">${escapeHtml(item.model)}</span>`)
+  if (item.durationMs != null) chips.push(`<span class="mdr-jsonl-pill">${escapeHtml(formatDuration(item.durationMs))}</span>`)
+  const tok = formatTokens(item.tokens)
+  if (tok) chips.push(`<span class="mdr-jsonl-pill">${escapeHtml(tok)}</span>`)
+  if (item.truncated) chips.push(`<span class="mdr-jsonl-pill mdr-jsonl-pill--warn">Truncated</span>`)
+
+  return `<div class="mdr-jsonl-item mdr-jsonl-item--assistant" data-item-id="${escapeHtml(item.id)}" data-item-kind="assistant">
+  <div class="mdr-jsonl-item-head">
+    <span class="mdr-jsonl-role mdr-jsonl-role--assistant">Assistant</span>
+    ${chips.join('')}
+    <span class="mdr-jsonl-head-spacer"></span>
+    ${rawBtn}
+  </div>
+  ${bodyHtml ? `<div class="mdr-jsonl-markdown">${bodyHtml}</div>` : ''}
+</div>`
+}
+
+function renderThinkingItem(item: ThinkingTraceItem, options: RenderSessionOptions, lazy: boolean): string {
+  const rawBtn = renderRawSourceButton(item.sourceLines, item.id, options.mode)
+  const preview = item.encrypted && !item.text.trim()
+    ? 'Encrypted reasoning'
+    : extractFirstLineSummary(item.text, 96) || 'Thinking'
+  const durPill = item.durationMs != null ? `<span class="mdr-jsonl-pill">${escapeHtml(formatDuration(item.durationMs))}</span>` : ''
+  const body = lazy
+    ? ''
+    : renderItemDetailHtml(item, {
+        mode: options.mode,
+        expandThresholdBytes: options.expandThresholdBytes,
+        highlightCode: options.highlightCode,
+      })
+
+  return `<details class="mdr-jsonl-item mdr-jsonl-item--thinking mdr-jsonl-card${item.encrypted ? ' is-encrypted' : ''}" data-item-id="${escapeHtml(item.id)}" data-item-kind="thinking" data-lazy="${lazy ? 'true' : 'false'}">
+  <summary class="mdr-jsonl-card-summary">
+    <span class="mdr-jsonl-card-caret" aria-hidden="true">▸</span>
+    <span class="mdr-jsonl-card-tag mdr-jsonl-card-tag--thinking">${item.encrypted ? 'Encrypted' : 'Thinking'}</span>
+    <span class="mdr-jsonl-card-preview">${escapeHtml(preview)}</span>
+    ${durPill}
+    ${rawBtn}
+  </summary>
+  <div class="mdr-jsonl-card-body">${body}</div>
+</details>`
+}
+
+function renderToolItem(item: ToolTraceItem, options: RenderSessionOptions, lazy: boolean): string {
+  const rawBtn = renderRawSourceButton(item.sourceLines, item.id, options.mode)
+  const statusClass = item.isError ? 'is-error' : 'is-ok'
+  const statusBadge = item.isError
+    ? `<span class="mdr-jsonl-status mdr-jsonl-status--error" title="Error">ERR</span>`
+    : `<span class="mdr-jsonl-status mdr-jsonl-status--ok" title="OK">OK</span>`
+
+  const metaPills: string[] = []
+  if (item.exitCode != null && item.exitCode !== 0) {
+    metaPills.push(`<span class="mdr-jsonl-pill mdr-jsonl-pill--danger">exit ${item.exitCode}</span>`)
+  }
+  if (item.outputBytes != null && item.outputBytes > 0) {
+    metaPills.push(`<span class="mdr-jsonl-pill">${escapeHtml(formatBytes(item.outputBytes))}</span>`)
+  }
+  if (item.durationMs != null) {
+    metaPills.push(`<span class="mdr-jsonl-pill">${escapeHtml(formatDuration(item.durationMs))}</span>`)
+  }
+  if (item.media?.length) {
+    metaPills.push(`<span class="mdr-jsonl-pill">img ×${item.media.length}</span>`)
+  }
+  if (item.truncated) {
+    metaPills.push(`<span class="mdr-jsonl-pill mdr-jsonl-pill--warn">Truncated</span>`)
+  }
+
+  const body = lazy
+    ? ''
+    : renderItemDetailHtml(item, {
+        mode: options.mode,
+        expandThresholdBytes: options.expandThresholdBytes,
+        highlightCode: options.highlightCode,
+      })
+
+  return `<details class="mdr-jsonl-item mdr-jsonl-item--tool mdr-jsonl-card ${statusClass}" data-item-id="${escapeHtml(item.id)}" data-item-kind="tool" data-lazy="${lazy ? 'true' : 'false'}">
+  <summary class="mdr-jsonl-card-summary">
+    <span class="mdr-jsonl-card-caret" aria-hidden="true">▸</span>
+    ${statusBadge}
+    <span class="mdr-jsonl-tool-name">${escapeHtml(item.toolName)}</span>
+    <span class="mdr-jsonl-card-preview">${escapeHtml(item.summary)}</span>
+    ${metaPills.join('')}
+    ${rawBtn}
+  </summary>
+  <div class="mdr-jsonl-card-body">${body}</div>
+</details>`
+}
+
+function renderMilestoneItem(item: MilestoneTraceItem, options: RenderSessionOptions): string {
+  const rawBtn = renderRawSourceButton(item.sourceLines, item.id, options.mode)
+  const detail = item.detail ? `<div class="mdr-jsonl-milestone-detail">${escapeHtml(item.detail)}</div>` : ''
+  return `<div class="mdr-jsonl-item mdr-jsonl-item--milestone mdr-jsonl-milestone--${escapeHtml(item.variant)}" data-item-id="${escapeHtml(item.id)}" data-item-kind="milestone">
+  <div class="mdr-jsonl-milestone-head">
+    <span class="mdr-jsonl-milestone-badge">${escapeHtml(item.variant)}</span>
+    <span class="mdr-jsonl-milestone-title">${escapeHtml(item.title)}</span>
+    <span class="mdr-jsonl-head-spacer"></span>
+    ${rawBtn}
+  </div>
+  ${detail}
+</div>`
+}
+
+function renderPlaceholderItem(item: PlaceholderTraceItem, options: RenderSessionOptions): string {
+  if (options.mode === 'export' && item.reason === 'system_injected') {
+    return ''
+  }
+  if (options.showThinking === false && item.reason === 'encrypted_thinking') {
+    return ''
+  }
+  const rawBtn = renderRawSourceButton(item.sourceLines, item.id, options.mode)
+  const detail = item.detail ? `<span class="mdr-jsonl-placeholder-detail">${escapeHtml(item.detail)}</span>` : ''
+  const loadFullBtn =
+    options.mode === 'view' && item.reason === 'truncated' && options.canLoadFullTranscript
+      ? `<button type="button" class="mdr-jsonl-inline-action" data-action="load-full-transcript">Load full</button>`
+      : ''
+
+  return `<div class="mdr-jsonl-item mdr-jsonl-item--placeholder mdr-jsonl-placeholder--${escapeHtml(item.reason)}" data-item-id="${escapeHtml(item.id)}" data-item-kind="placeholder">
+  <span class="mdr-jsonl-placeholder-label">${escapeHtml(item.label)}</span>
+  ${detail}
+  ${loadFullBtn}
+  <span class="mdr-jsonl-head-spacer"></span>
+  ${rawBtn}
+</div>`
+}
+
+function renderTurn(turn: Turn, options: RenderSessionOptions, lazy: boolean): string {
+  const showThinking = options.showThinking !== false
+  const showTools = options.showTools !== false
+  const renderedItems: string[] = []
+
+  for (const item of turn.items) {
+    switch (item.kind) {
+      case 'user':
+        renderedItems.push(renderUserItem(item, options))
+        break
+      case 'assistant':
+        renderedItems.push(renderAssistantItem(item, options))
+        break
+      case 'thinking':
+        if (showThinking) renderedItems.push(renderThinkingItem(item, options, lazy))
+        break
+      case 'tool':
+        if (showTools) renderedItems.push(renderToolItem(item, options, lazy))
+        break
+      case 'milestone':
+        renderedItems.push(renderMilestoneItem(item, options))
+        break
+      case 'placeholder': {
+        const html = renderPlaceholderItem(item, options)
+        if (html) renderedItems.push(html)
+        break
+      }
+    }
+  }
+
+  const ts = turn.timestamp ? `<time class="mdr-jsonl-turn-time" datetime="${escapeHtml(turn.timestamp)}">${escapeHtml(formatTimestampShort(turn.timestamp))}</time>` : ''
+  return `<section class="mdr-jsonl-turn" id="${escapeHtml(turn.id)}" data-turn-index="${turn.index}">
+  <div class="mdr-jsonl-turn-head">
+    <span class="mdr-jsonl-turn-num">Turn ${turn.index}</span>
+    ${ts}
+  </div>
+  <div class="mdr-jsonl-turn-items">${renderedItems.join('')}</div>
+</section>`
+}
+
+export function renderSessionHtml(session: Session, options: RenderSessionOptions): string {
+  const mode = options.mode
+  const lazy = options.lazyDetails ?? mode === 'view'
+
+  let effectiveMaxTurns = options.maxTurns
+  if (effectiveMaxTurns == null && mode === 'view' && session.turns.length > PAGINATION_TRIGGER_TURNS) {
+    effectiveMaxTurns = DEFAULT_PAGE_SIZE
+  }
+
+  const visibleTurns =
+    effectiveMaxTurns != null ? session.turns.slice(0, Math.max(0, effectiveMaxTurns)) : session.turns
+
+  const bodyHtml =
+    session.turns.length === 0
+      ? `<div class="mdr-jsonl-empty">No turns found in this session.</div>`
+      : `<div class="mdr-jsonl-turns">${visibleTurns.map((t) => renderTurn(t, options, lazy)).join('')}</div>`
+
+  const remaining = session.turns.length - visibleTurns.length
+  const paginationHtml =
+    mode === 'view' && remaining > 0
+      ? `<div class="mdr-jsonl-pagination">
+  <span class="mdr-jsonl-pagination-info">Showing ${visibleTurns.length} of ${session.turns.length} turns</span>
+  <div class="mdr-jsonl-pagination-actions">
+    <button type="button" class="mdr-jsonl-action-btn" data-action="load-more">Load more (+${Math.min(DEFAULT_PAGE_SIZE, remaining)})</button>
+    <button type="button" class="mdr-jsonl-action-btn" data-action="load-all">Load all (${session.turns.length})</button>
+  </div>
+</div>`
+      : ''
+
+  return `<div class="mdr-jsonl-session" data-harness="${escapeHtml(session.meta.harness)}" data-mode="${mode}">
+${renderHeader(session, options)}
+${renderToolbar(session, options)}
+${bodyHtml}
+${paginationHtml}
+</div>`
+}

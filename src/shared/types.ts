@@ -69,6 +69,7 @@ export const PHONE_WIDTHS: { value: number; label: string }[] = [
 
 export interface StorageData {
   enable?: boolean
+  enableJsonlViewer?: boolean
   refresh?: boolean
   centered?: boolean
   hiddenSide?: boolean
@@ -92,6 +93,7 @@ export interface StorageData {
 export function getDefaultData(merge: Partial<StorageData> = {}): StorageData {
   return {
     enable: true,
+    enableJsonlViewer: true,
     refresh: false,
     centered: true,
     hiddenSide: false,

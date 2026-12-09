@@ -55,6 +55,7 @@ interface MessagePayload {
 
 const actionMap: Record<string, string> = {
   enable: 'reload',
+  enableJsonlViewer: 'reload',
   refresh: 'toggleRefresh',
   centered: 'toggleCentered',
   mdPlugins: 'updateMdPlugins',

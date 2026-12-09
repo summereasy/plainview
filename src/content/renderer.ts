@@ -140,6 +140,26 @@ function removeFrontmatter(content: string): string {
   return content.replace(fmRegex, '')
 }
 
+export function resetMermaidBlocks(): void {
+  mermaidBlocks.length = 0
+}
+
+export function highlightCode(code: string, language?: string): string {
+  if (language && hljs.getLanguage(language)) {
+    try {
+      return hljs.highlight(code, { language, ignoreIllegals: true }).value
+    } catch {
+      // fall through to escaped plain text
+    }
+  }
+  return escapeHtml(code)
+}
+
+export function createMarkdownRenderer(options?: RenderOptions): (code: string) => string {
+  const md = initMarkdownIt(options)
+  return (code: string) => md.render(code)
+}
+
 interface MdRenderFn {
   (code: string, options?: RenderOptions): string
   _md?: MarkdownIt
