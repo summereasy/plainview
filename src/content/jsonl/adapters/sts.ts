@@ -11,8 +11,11 @@ import type {
 } from '../types'
 import {
   addTokenStats,
+  asNumber,
+  asString,
   extractFirstLineSummary,
   getByteLength,
+  isRecord,
   mergeSourceLines,
   normalizeMediaUri,
   stringifyToolArgs,
@@ -20,18 +23,6 @@ import {
 } from '../utils'
 
 const STS_ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool'])
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v)
-}
-
-function asString(v: unknown): string | undefined {
-  return typeof v === 'string' ? v : undefined
-}
-
-function asNumber(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
-}
 
 function extractStsContent(content: unknown): {
   text: string

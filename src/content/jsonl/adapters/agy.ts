@@ -12,25 +12,16 @@ import type {
 } from '../types'
 import {
   addTokenStats,
+  asNumber,
+  asString,
   extractFirstLineSummary,
   getByteLength,
+  isRecord,
   mergeSourceLines,
   normalizeMediaUri,
   stringifyToolArgs,
   summarizeTool,
 } from '../utils'
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v)
-}
-
-function asString(v: unknown): string | undefined {
-  return typeof v === 'string' ? v : undefined
-}
-
-function asNumber(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
-}
 
 function extractAgyText(value: unknown): string {
   if (typeof value === 'string') return value
@@ -78,8 +69,12 @@ function extractUserRequest(rawContent: string): {
 } {
   if (!rawContent) return { text: '' }
 
-  const closedRe = /<\s*user_request\s*>((?:(?!<\s*user_request\s*>)[\s\S])*?)<\/\s*user_request\s*>/i
-  const closedMatch = closedRe.exec(rawContent)
+  const closedRe = /<\s*user_request\s*>((?:(?!<\s*user_request\s*>)[\s\S])*?)<\/\s*user_request\s*>/gi
+  let closedMatch: RegExpExecArray | null = null
+  let nextClosed: RegExpExecArray | null
+  while ((nextClosed = closedRe.exec(rawContent)) !== null) {
+    closedMatch = nextClosed
+  }
   if (closedMatch && closedMatch.index !== undefined) {
     const inner = closedMatch[1].trim()
     const before = rawContent.slice(0, closedMatch.index).trim()
@@ -310,6 +305,7 @@ export const agyAdapter: HarnessAdapter = {
       }
 
       if (recType === 'PLANNER_RESPONSE') {
+        pendingToolQueue.length = 0
         const turn = ensureTurn(createdAt)
         const recModel = asString(obj.model)
         if (recModel) model = recModel
@@ -505,6 +501,13 @@ export const agyAdapter: HarnessAdapter = {
       }
     }
 
+    const filename = input.options.filename ?? ''
+    const basename = filename.split(/[/\\]/).pop() ?? ''
+    const fullSessionFile =
+      hasTruncatedFields && /^transcript\.jsonl$/i.test(basename)
+        ? 'transcript_full.jsonl'
+        : undefined
+
     return {
       meta: {
         harness: 'agy',
@@ -520,6 +523,7 @@ export const agyAdapter: HarnessAdapter = {
         skippedMalformedCount: skippedMalformedLines.length,
         skippedMalformedLines: skippedMalformedLines.length ? skippedMalformedLines : undefined,
         hasTruncatedFields,
+        fullSessionFile,
       },
       turns,
       rawLines,

@@ -19,16 +19,22 @@ async function storageGet(keys?: string | string[] | null): Promise<Record<strin
 // fetch 会被 Chrome 拒绝 (Not allowed to load local resource), 300ms 重试通常已恢复,
 // 因此保留这层重试。
 async function fetchText(url: string): Promise<string> {
+  const isLocal = url.startsWith('file:')
   let lastErr: unknown
   for (let i = 0; i < 3; i++) {
     if (i > 0) await new Promise<void>((r) => setTimeout(r, 300))
+    let res: Response
     try {
-      const res = await fetch(url)
-      return await res.text()
+      res = await fetch(url)
     } catch (err) {
       console.warn(`[md-reader] fetch attempt ${i + 1}/3 failed (${url}):`, err)
       lastErr = err
+      continue
     }
+    if (!isLocal && !res.ok) {
+      throw new Error(`HTTP ${res.status} for ${url}`)
+    }
+    return await res.text()
   }
   throw lastErr
 }

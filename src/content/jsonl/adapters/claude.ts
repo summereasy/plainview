@@ -11,8 +11,11 @@ import type {
 } from '../types'
 import {
   addTokenStats,
+  asNumber,
+  asString,
   extractFirstLineSummary,
   getByteLength,
+  isRecord,
   mergeSourceLines,
   normalizeMediaUri,
   stringifyToolArgs,
@@ -41,18 +44,6 @@ const CLAUDE_DISTINCT_TYPES = new Set([
 ])
 
 const CLAUDE_CONVERSATION_TYPES = new Set(['user', 'assistant', 'system'])
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v)
-}
-
-function asString(v: unknown): string | undefined {
-  return typeof v === 'string' ? v : undefined
-}
-
-function asNumber(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
-}
 
 function extractImageBlock(block: Record<string, unknown>): MediaAttachment | null {
   if (block.type !== 'image') return null

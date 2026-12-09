@@ -27,9 +27,9 @@ export const DEFAULT_EXPAND_THRESHOLD_BYTES = 50 * 1024
 export const PAGINATION_TRIGGER_TURNS = 80
 export const DEFAULT_PAGE_SIZE = 50
 
-const COPY_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>`
-const SUCCESS_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>`
-const COPY_BTN_HTML = `<button type="button" class="md-reader__btn md-reader__btn--copy" title="Copy"><span class="md-reader__copy-icon">${COPY_SVG}</span><span class="md-reader__copy-success">${SUCCESS_SVG}</span></button>`
+export const COPY_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>`
+export const SUCCESS_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>`
+export const COPY_BTN_HTML = `<button type="button" class="md-reader__btn md-reader__btn--copy" title="Copy"><span class="md-reader__copy-icon">${COPY_SVG}</span><span class="md-reader__copy-success">${SUCCESS_SVG}</span></button>`
 
 function renderCodeBlock(
   code: string,
@@ -37,11 +37,12 @@ function renderCodeBlock(
   mode: 'view' | 'export',
   highlight?: (code: string, lang?: string) => string,
 ): string {
-  const safeLang = lang ? escapeHtml(lang) : ''
+  const safeLangAttr = lang ? escapeHtml(lang) : ''
+  const safeLangClass = lang ? lang.replace(/[^a-zA-Z0-9_-]/g, '') : ''
   const inner = highlight ? highlight(code, lang) : escapeHtml(code)
   const copyBtn = mode === 'view' ? COPY_BTN_HTML : ''
-  const langAttr = safeLang ? ` lang="${safeLang}"` : ''
-  const langClass = safeLang ? ` language-${safeLang}` : ''
+  const langAttr = safeLangAttr ? ` lang="${safeLangAttr}"` : ''
+  const langClass = safeLangClass ? ` language-${safeLangClass}` : ''
   return `<pre class="hljs-pre mdr-jsonl-code"><code class="hljs${langClass}"${langAttr}>${inner}</code>${copyBtn}</pre>`
 }
 
@@ -68,6 +69,17 @@ export function renderRawSourceButton(
   const label = formatSourceLinesLabel(sourceLines)
   const rawLinesAttr = sourceLines.join(',')
   return `<button type="button" class="mdr-jsonl-raw-btn" data-raw-lines="${escapeHtml(rawLinesAttr)}" data-item-id="${escapeHtml(itemId)}" title="Inspect raw JSON (${escapeHtml(label)})">&lt;/&gt; <span class="mdr-jsonl-raw-lines">${escapeHtml(label)}</span></button>`
+}
+
+export function renderRawDrawerHtml(
+  rawSlice: string,
+  label: string,
+  highlight?: (code: string, lang?: string) => string,
+  thresholdBytes = DEFAULT_EXPAND_THRESHOLD_BYTES,
+): string {
+  const shouldHighlight = Boolean(highlight) && getByteLength(rawSlice) <= thresholdBytes
+  const body = shouldHighlight && highlight ? highlight(rawSlice, 'json') : escapeHtml(rawSlice)
+  return `<div class="mdr-jsonl-raw-drawer-head"><span>Raw JSON (${escapeHtml(label)})</span><button type="button" class="mdr-jsonl-raw-close" aria-label="Close raw JSON">×</button></div><pre class="hljs-pre mdr-jsonl-raw-pre"><code class="hljs language-json" lang="json">${body}</code>${COPY_BTN_HTML}</pre>`
 }
 
 export function renderItemDetailHtml(item: TraceItem, options: RenderItemDetailOptions): string {
@@ -213,8 +225,8 @@ function renderHeader(session: Session, options: RenderSessionOptions): string {
 
   const titleText = meta.title || (meta.sessionId ? `Session ${meta.sessionId}` : `${meta.harnessLabel} Session`)
   const loadFullBtn =
-    options.mode === 'view' && meta.hasTruncatedFields && options.canLoadFullTranscript
-      ? `<button type="button" class="mdr-jsonl-action-btn mdr-jsonl-load-full-btn" data-action="load-full-transcript">Load transcript_full.jsonl</button>`
+    options.mode === 'view' && options.fullSessionFile
+      ? `<button type="button" class="mdr-jsonl-action-btn mdr-jsonl-load-full-btn" data-action="load-full-transcript">Load ${escapeHtml(options.fullSessionFile)}</button>`
       : ''
 
   return `<header class="mdr-jsonl-header">
@@ -281,7 +293,7 @@ function renderToolbar(session: Session, options: RenderSessionOptions): string 
 function renderTruncatedControl(truncated: boolean | undefined, options: RenderSessionOptions): string {
   if (!truncated) return ''
   const badge = `<span class="mdr-jsonl-pill mdr-jsonl-pill--warn">Truncated</span>`
-  if (options.mode === 'view' && options.canLoadFullTranscript) {
+  if (options.mode === 'view' && options.fullSessionFile) {
     return `${badge}<button type="button" class="mdr-jsonl-inline-action" data-action="load-full-transcript">Load full</button>`
   }
   return badge
@@ -423,7 +435,7 @@ function renderPlaceholderItem(item: PlaceholderTraceItem, options: RenderSessio
   const rawBtn = renderRawSourceButton(item.sourceLines, item.id, options.mode)
   const detail = item.detail ? `<span class="mdr-jsonl-placeholder-detail">${escapeHtml(item.detail)}</span>` : ''
   const loadFullBtn =
-    options.mode === 'view' && item.reason === 'truncated' && options.canLoadFullTranscript
+    options.mode === 'view' && item.reason === 'truncated' && options.fullSessionFile
       ? `<button type="button" class="mdr-jsonl-inline-action" data-action="load-full-transcript">Load full</button>`
       : ''
 
@@ -495,6 +507,16 @@ export function renderPaginationHtml(renderedCount: number, totalCount: number, 
 
 export function renderSessionHtml(session: Session, options: RenderSessionOptions): string {
   const mode = options.mode
+  const resolvedFullSessionFile =
+    mode !== 'view' || options.canLoadFullTranscript === false
+      ? undefined
+      : 'fullSessionFile' in options
+        ? options.fullSessionFile
+        : session.meta.fullSessionFile
+  const effectiveOptions: RenderSessionOptions = {
+    ...options,
+    fullSessionFile: resolvedFullSessionFile,
+  }
 
   let effectiveMaxTurns = mode === 'export' ? undefined : options.maxTurns
   if (effectiveMaxTurns == null && mode === 'view' && session.turns.length > PAGINATION_TRIGGER_TURNS) {
@@ -507,13 +529,13 @@ export function renderSessionHtml(session: Session, options: RenderSessionOption
   const bodyHtml =
     session.turns.length === 0
       ? `<div class="mdr-jsonl-empty">No turns found in this session.</div>`
-      : `<div class="mdr-jsonl-turns">${renderTurnsHtml(visibleTurns, options)}</div>`
+      : `<div class="mdr-jsonl-turns">${renderTurnsHtml(visibleTurns, effectiveOptions)}</div>`
 
   const paginationHtml = renderPaginationHtml(visibleTurns.length, session.turns.length, mode)
 
   return `<div class="mdr-jsonl-session" data-harness="${escapeHtml(session.meta.harness)}" data-mode="${mode}">
-${renderHeader(session, options)}
-${renderToolbar(session, options)}
+${renderHeader(session, effectiveOptions)}
+${renderToolbar(session, effectiveOptions)}
 ${bodyHtml}
 ${paginationHtml}
 </div>`

@@ -264,6 +264,21 @@ describe('parseJsonlSession — HF STS-Format adapter', () => {
     expect(piSession!.meta.harness).toBe('pi')
   })
 
+  test('does not let Pi hijack simplified HF STS sessions that have id + cwd on the session header', () => {
+    const simplifiedStsWithCwd = [
+      '{"type":"session","id":"s1","cwd":"/tmp"}',
+      '{"type":"message","role":"user","content":"List files in /tmp"}',
+      '{"type":"message","role":"assistant","content":"Done listing /tmp."}',
+    ].join('\n')
+
+    const session = parseJsonlSession(simplifiedStsWithCwd)
+    expect(session).not.toBeNull()
+    expect(session!.meta.harness).toBe('sts')
+    expect(session!.meta.cwd).toBe('/tmp')
+    expect(session!.turns.length).toBeGreaterThan(0)
+    expect(session!.turns[0].summary).toBe('List files in /tmp')
+  })
+
   test('pairs OpenAI-style tool_calls with role=tool results, parses JSON string arguments, aggregates usage, and tracks sourceLines', () => {
     const session = parseJsonlSession(readFixture('sts.jsonl'))!
 
