@@ -88,7 +88,7 @@ import {
   Code2, PanelLeft, ArrowUp, Sun, Moon, Monitor, Smartphone,
   AlignCenter, AlignLeft, Settings, Search, Download,
 } from 'lucide'
-import { exportMarkdownHtml } from './export-html'
+import { exportMarkdownHtml, exportSessionHtml } from './export-html'
 
 function iconSvg(iconDef: unknown): string {
   const attrs = `viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`
@@ -670,12 +670,25 @@ async function init(): Promise<void> {
   exportBtn.addEventListener('click', async () => {
     exportBtn.disabled = true
     try {
-      await queueMermaidRender(mdContent, resolveTheme(data))
-      await exportMarkdownHtml({
-        content: mdContent,
-        data,
-        filename: getFileName(currentFileURL) || 'document.md',
-      })
+      if (currentSession && sessionController) {
+        const sessionState = sessionController.getState()
+        await exportSessionHtml({
+          session: sessionController.getSession(),
+          data,
+          filename: getFileName(currentFileURL) || 'session.jsonl',
+          showThinking: sessionState.showThinking,
+          showTools: sessionState.showTools,
+          baseUrl: currentFileURL,
+        })
+      } else {
+        await queueMermaidRender(mdContent, resolveTheme(data))
+        await exportMarkdownHtml({
+          content: mdContent,
+          data,
+          filename: getFileName(currentFileURL) || 'document.md',
+          baseUrl: currentFileURL,
+        })
+      }
     } finally {
       exportBtn.disabled = false
     }

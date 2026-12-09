@@ -759,11 +759,72 @@
   .mdr-jsonl-raw-btn,
   .mdr-jsonl-raw-drawer,
   .mdr-jsonl-pagination,
-  .mdr-jsonl-load-full-btn {
+  .mdr-jsonl-load-full-btn,
+  .mdr-jsonl-inline-action,
+  .mdr-jsonl-expand-output {
     display: none !important;
   }
+
+  .mdr-jsonl-session {
+    color: #1a1a1a !important;
+  }
+
+  .mdr-jsonl-header,
+  .mdr-jsonl-item--assistant,
   .mdr-jsonl-card,
-  .mdr-jsonl-turn {
+  .mdr-jsonl-card-body {
+    background: #fff !important;
+    border-color: #d0d7de !important;
+  }
+
+  .mdr-jsonl-item--user,
+  .mdr-jsonl-item--milestone,
+  .mdr-jsonl-item--placeholder,
+  .mdr-jsonl-thinking-body,
+  .mdr-jsonl-meta-pill,
+  .mdr-jsonl-pill {
+    background: #f6f8fa !important;
+    border-color: #d0d7de !important;
+    color: #1a1a1a !important;
+  }
+
+  .mdr-jsonl-title,
+  .mdr-jsonl-turn-num,
+  .mdr-jsonl-tool-name,
+  .mdr-jsonl-milestone-title,
+  .mdr-jsonl-meta-pill strong {
+    color: #111 !important;
+  }
+
+  .mdr-jsonl-turn-head,
+  .mdr-jsonl-card-preview,
+  .mdr-jsonl-milestone-detail,
+  .mdr-jsonl-tool-section-label,
+  .mdr-jsonl-media-cap,
+  .mdr-jsonl-dim {
+    color: #444 !important;
+  }
+
+  .mdr-jsonl-turn-head {
+    border-bottom-color: #d0d7de !important;
+    break-after: avoid;
+  }
+
+  .mdr-jsonl-header,
+  .mdr-jsonl-card,
+  .mdr-jsonl-item--milestone,
+  .mdr-jsonl-media-item {
+    break-inside: avoid;
+  }
+
+  .mdr-jsonl-code,
+  .mdr-jsonl-raw-pre {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .mdr-jsonl-media-img {
+    max-height: none !important;
     break-inside: avoid;
   }
 }
