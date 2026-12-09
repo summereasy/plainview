@@ -27,3 +27,18 @@ So every `file://` read (file tree directory listings, file switching, auto refr
 - `file-fetch-frame.html` — iframe entry, exposed via `web_accessible_resources` for `file:///*`
 
 Do **not** move these reads back into `src/background/index.ts`. The retry logic there is only a fallback for when the iframe channel is unavailable.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are tracked as local markdown files under `.scratch/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role triage label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root, created lazily). See `docs/agents/domain.md`.
+
