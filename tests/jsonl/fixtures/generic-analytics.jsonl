@@ -1,0 +1,3 @@
+{"sessionId":"web-sess-99","type":"user","event":"page_view","path":"/pricing","ts":1712145600}
+{"sessionId":"web-sess-99","type":"user","event":"click","button":"upgrade","ts":1712145612}
+{"sessionId":"web-sess-99","type":"system","event":"flush","count":2,"ts":1712145620}
