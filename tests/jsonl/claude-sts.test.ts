@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { parseJsonlSession, sliceRawJsonForLines } from '@/content/jsonl'
+import { parseJsonlSession, renderItemDetailHtml, sliceRawJsonForLines } from '@/content/jsonl'
 import type {
   AssistantTraceItem,
   MilestoneTraceItem,
@@ -67,6 +67,38 @@ describe('parseJsonlSession — non-Agent generic JSONL rejection', () => {
 })
 
 describe('parseJsonlSession — Claude Code adapter', () => {
+  test('detects renamed Claude sessions and keeps the latest manual title ahead of any automatic title', () => {
+    const raw = [
+      '{"type":"custom-title","sessionId":"cc-renamed","customTitle":"Original name"}',
+      '{"type":"custom-title","sessionId":"cc-renamed","title":"Manual name"}',
+      '{"type":"ai-title","sessionId":"cc-renamed","aiTitle":"Automatic name"}',
+      '{"type":"custom-title","sessionId":"cc-renamed","customTitle":""}',
+    ]
+
+    const renamed = parseJsonlSession(raw[0])
+    expect(renamed?.meta.harness).toBe('claude')
+    expect(renamed?.meta.title).toBe('Original name')
+    expect(parseJsonlSession(raw.join('\n'))?.meta.title).toBe('Manual name')
+  })
+
+  test('preserves large tool parameters for detail rendering without formatting them during normalization', () => {
+    const input = { path: 'src/large.ts', patch: { text: 'x'.repeat(100 * 1024) } }
+    const raw = JSON.stringify({
+      type: 'assistant',
+      sessionId: 'cc-large-tool',
+      uuid: 'a1',
+      message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Edit', input }] },
+    })
+
+    const tool = parseJsonlSession(raw)?.turns[0].items[0] as ToolTraceItem
+    expect(tool.summary).toBe('src/large.ts')
+    expect(tool.argsText === undefined).toBe(true)
+    expect(tool.rawArgs).toEqual(input)
+    const detail = renderItemDetailHtml(tool, { mode: 'view' })
+    expect(detail).toContain('&quot;patch&quot;: {\n    &quot;text&quot;:')
+    expect(detail).toContain(input.patch.text)
+  })
+
   test('detects Claude Code session and normalizes basic string user/assistant turns with metadata and sourceLines', () => {
     const raw = [
       '{"type":"user","uuid":"u1","parentUuid":null,"isSidechain":false,"sessionId":"cc-sess-001","cwd":"/workspace/app","timestamp":"2026-04-02T09:00:00.000Z","message":{"role":"user","content":"Explain src/main.ts"}}',
@@ -186,7 +218,7 @@ describe('parseJsonlSession — Claude Code adapter', () => {
     expect(turn2Tools[0].toolName).toBe('Bash')
     expect(turn2Tools[0].callId).toBe('toolu_02')
     expect(turn2Tools[0].summary).toBe('bun test')
-    expect(turn2Tools[0].argsLang).toBe('bash')
+    expect(renderItemDetailHtml(turn2Tools[0], { mode: 'view' })).toContain('language-bash')
     expect(turn2Tools[0].isError).toBe(true)
     expect(turn2Tools[0].errorMessage).toContain('Error: 1 test failed')
     expect(turn2Tools[0].outputText).toBe('Error: 1 test failed')

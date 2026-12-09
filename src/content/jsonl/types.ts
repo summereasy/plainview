@@ -81,6 +81,7 @@ export interface ToolTraceItem extends BaseTraceItem {
   summary: string // Compact 1-line human-readable summary
   argsText?: string // Pretty-printed args or command string
   argsLang?: string // 'json' | 'bash' | 'diff' | ...
+  rawArgs?: unknown // Formatted only when rendering tool details
   outputText?: string
   outputLang?: string
   outputBytes?: number // Byte size for >50KB truncation & badge
@@ -172,6 +173,7 @@ export interface RenderSessionOptions {
   maxTurns?: number // pagination slice (e.g. 50 for >80 turns in view; undefined in export)
   lazyDetails?: boolean // true in view mode; false in export mode
   expandThresholdBytes?: number // default 50 * 1024 (50 KB)
+  fullOutputItemIds?: ReadonlySet<string>
   renderMarkdown: (md: string) => string
   highlightCode?: (code: string, lang?: string) => string
   fullSessionFile?: string // Optional override for sibling full-session filename (defaults to session.meta.fullSessionFile)
