@@ -1,3 +1,5 @@
+export type HarnessId = 'pi' | 'codex' | 'agy' | 'claude' | 'sts'
+
 // Default markdown plugin list
 export const MD_PLUGINS = [
   'Emoji',
@@ -67,6 +69,24 @@ export const PHONE_WIDTHS: { value: number; label: string }[] = [
   { value: 430, label: '430 · Pro Max' },
 ]
 
+export type FileTreeSort = 'name' | 'mtime'
+
+export interface SessionTitleCacheEntry {
+  title: string
+  source: 'explicit' | 'first-user'
+  harness?: HarnessId
+  mtime?: number
+  sizeBytes?: number
+  updatedAt: number
+}
+
+export interface StarredFileEntry {
+  url: string
+  name: string
+  title?: string
+  starredAt: number
+}
+
 export interface StorageData {
   enable?: boolean
   enableJsonlViewer?: boolean
@@ -84,6 +104,9 @@ export interface StorageData {
   clickableTodoList?: boolean
   sideWidth?: number
   fileTreeRootURL?: string
+  fileTreeSort?: FileTreeSort
+  sessionTitleCache?: Record<string, SessionTitleCacheEntry>
+  starredFiles?: Record<string, StarredFileEntry>
   contentWidthMode?: ContentWidthMode
   contentWidthPercent?: number
   displayMode?: DisplayMode
@@ -108,6 +131,7 @@ export function getDefaultData(merge: Partial<StorageData> = {}): StorageData {
     clickableTodoList: false,
     sideWidth: 320,
     fileTreeRootURL: undefined,
+    fileTreeSort: 'name',
     contentWidthMode: 'auto',
     contentWidthPercent: 100,
     displayMode: 'desktop',

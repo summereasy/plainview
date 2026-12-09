@@ -9,7 +9,7 @@ declare module '*.vue' {
 interface Window {
   __mdReaderSplash?: {
     setTheme: (theme: 'light' | 'dark') => void
-    remove: () => void
+    remove: (mode?: 'fade' | 'immediate') => void
   }
   __mdReaderInit?: () => void
 }

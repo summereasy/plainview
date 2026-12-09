@@ -15,6 +15,11 @@ import mKatex from '@traptitech/markdown-it-katex'
 import mAlert from './plugins/alert'
 import mCustomCheckbox from './plugins/custom-checkbox'
 import mMultimdTable from 'markdown-it-multimd-table'
+import { getByteLength } from './jsonl/utils'
+
+const HIGHLIGHT_MAX_BYTES = 50 * 1024
+const MAX_TABLE_PIPE_LINES = 200
+
 function escapeHtml(str: string): string {
   return str
     .replace(/&/g, '&amp;')
@@ -87,7 +92,10 @@ export interface RenderOptions {
 
 let mdInstance: MarkdownIt | null = null
 
-function initMarkdownIt({ config = {}, plugins = [...MD_PLUGINS], theme = 'light', mermaidTarget }: RenderOptions = {}): MarkdownIt {
+function initMarkdownIt(
+  { config = {}, plugins = [...MD_PLUGINS], theme = 'light', mermaidTarget }: RenderOptions = {},
+  enableTables = true,
+): MarkdownIt {
   const md = new MarkdownIt({
     html: true,
     breaks: false,
@@ -96,7 +104,12 @@ function initMarkdownIt({ config = {}, plugins = [...MD_PLUGINS], theme = 'light
     typographer: true,
     highlight(str: string, language: string) {
       const safeLangAttr = language ? escapeHtml(language) : ''
-      if (language && hljs.getLanguage(language)) {
+      if (
+        language &&
+        str.length <= HIGHLIGHT_MAX_BYTES &&
+        getByteLength(str) <= HIGHLIGHT_MAX_BYTES &&
+        hljs.getLanguage(language)
+      ) {
         try {
           const highlighted = hljs.highlight(str, { language, ignoreIllegals: true }).value
           return `<pre class="hljs-pre"><code class="hljs" lang="${safeLangAttr}">${highlighted}</code>${copyBtnHtml}</pre>`
@@ -114,8 +127,12 @@ function initMarkdownIt({ config = {}, plugins = [...MD_PLUGINS], theme = 'light
 
   // Parse email links
   md.linkify.set({ fuzzyEmail: true })
-  // Builtin multimd table
-  md.use(mMultimdTable)
+  if (enableTables) {
+    md.use(mMultimdTable)
+  } else {
+    // 内建表格规则也会按首行列数补齐后续稀疏行。
+    md.disable('table')
+  }
 
   // CustomCheckbox and TaskLists are mutually exclusive:
   // If CustomCheckbox is enabled, skip TaskLists (and vice versa).
@@ -166,7 +183,24 @@ export function highlightCode(code: string, language?: string): string {
 
 export function createMarkdownRenderer(options?: RenderOptions): (code: string) => string {
   const md = initMarkdownIt(options)
-  return (code: string) => md.render(code)
+  let fastMd: MarkdownIt | undefined
+  return (code: string) => {
+    if (shouldSkipTables(code)) {
+      fastMd ??= initMarkdownIt(options, false)
+      return fastMd.render(code)
+    }
+    return md.render(code)
+  }
+}
+
+function shouldSkipTables(code: string): boolean {
+  // 连续含竖线的日志可能被表格插件反复当作表头扫描。
+  let pipeLines = 0
+  for (const [line] of code.matchAll(/[^\r\n]*(?:\r\n?|\n|$)/g)) {
+    pipeLines = line.includes('|') ? pipeLines + 1 : 0
+    if (pipeLines > MAX_TABLE_PIPE_LINES) return true
+  }
+  return false
 }
 
 interface MdRenderFn {

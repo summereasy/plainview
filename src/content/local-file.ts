@@ -4,23 +4,44 @@
 // Chrome 拒绝 (Not allowed to load local resource), 只能靠重试恢复。这里用一个扩展 origin
 // 的隐藏 iframe (file-fetch-frame.html) 代劳, 失败时回退到 background 的原有逻辑。
 
+import { DEFAULT_HEAD_BYTES } from './sidebar-store'
+
 const CHANNEL = 'md-reader:local-file'
 const FRAME_FILE = 'file-fetch-frame.html'
 const FRAME_TIMEOUT_MS = 10_000
 
-type RequestMode = 'text' | 'dataUrl'
+type BufferedMode = 'text' | 'dataUrl'
+type RequestMode = BufferedMode | 'head'
 
-interface FrameResponse {
+export interface LocalFileHead {
+  text: string
+  /** 达到字节上限时停止读取，此时无法确认是否正好读到文件末尾。 */
+  truncated: boolean
+}
+
+type FrameValue = string | LocalFileHead
+
+export interface FrameRequest {
+  channel: string
+  type: 'request'
+  id: number
+  url: string
+  mode: RequestMode
+  maxBytes?: number
+}
+
+export interface FrameResponse {
   channel: string
   type: 'response' | 'ready'
   id?: number
   ok?: boolean
-  value?: string
+  value?: FrameValue
   error?: string
 }
 
 interface Waiter {
-  resolve: (value: string) => void
+  mode: RequestMode
+  resolve: (value: FrameValue) => void
   reject: (error: Error) => void
   timer: number
 }
@@ -48,22 +69,38 @@ function ensureListener(): void {
     if (!waiter) return
     waiters.delete(data.id)
     window.clearTimeout(waiter.timer)
-    if (data.ok && typeof data.value === 'string') waiter.resolve(data.value)
+    if (data.ok && isExpectedResponse(data.value, waiter.mode)) waiter.resolve(data.value)
     else waiter.reject(new Error(data.error ?? 'local file read failed'))
   })
+}
+
+function isExpectedResponse(value: FrameValue | undefined, mode: RequestMode): value is FrameValue {
+  if (mode !== 'head') return typeof value === 'string'
+  return !!value && typeof value === 'object' && typeof value.text === 'string' && typeof value.truncated === 'boolean'
 }
 
 function ensureFrame(): Promise<void> {
   if (frameReady) return frameReady
   ensureListener()
-  frameReady = new Promise<void>((resolve) => {
-    readyResolver = resolve
+  frameReady = new Promise<void>((resolve, reject) => {
     const iframe = document.createElement('iframe')
     iframe.src = chrome.runtime.getURL(FRAME_FILE)
     iframe.hidden = true
     iframe.setAttribute('aria-hidden', 'true')
-    ;(document.body ?? document.documentElement).appendChild(iframe)
     frame = iframe
+    const timer = window.setTimeout(() => {
+      frame = null
+      frameReady = null
+      readyResolver = null
+      iframe.remove()
+      reject(new Error('local file bridge readiness timeout'))
+    }, FRAME_TIMEOUT_MS)
+    readyResolver = () => {
+      window.clearTimeout(timer)
+      readyResolver = null
+      resolve()
+    }
+    ;(document.body ?? document.documentElement).appendChild(iframe)
   })
   return frameReady
 }
@@ -72,19 +109,25 @@ export function isLocalFileUrl(url: string): boolean {
   return url.startsWith('file:')
 }
 
-function readInFrame(url: string, mode: RequestMode): Promise<string> {
-  return ensureFrame().then(
-    () =>
-      new Promise<string>((resolve, reject) => {
-        const id = ++requestSeq
-        const timer = window.setTimeout(() => {
-          waiters.delete(id)
-          reject(new Error('local file bridge timeout'))
-        }, FRAME_TIMEOUT_MS)
-        waiters.set(id, { resolve, reject, timer })
-        frame?.contentWindow?.postMessage({ channel: CHANNEL, type: 'request', id, url, mode }, '*')
-      }),
-  )
+function readInFrame(url: string, mode: BufferedMode): Promise<string>
+function readInFrame(url: string, mode: 'head', maxBytes?: number): Promise<LocalFileHead>
+async function readInFrame(url: string, mode: RequestMode, maxBytes?: number): Promise<FrameValue> {
+  await ensureFrame()
+  return await new Promise<FrameValue>((resolve, reject) => {
+    const target = frame?.contentWindow
+    if (!target) {
+      reject(new Error('local file bridge unavailable'))
+      return
+    }
+    const id = ++requestSeq
+    const timer = window.setTimeout(() => {
+      waiters.delete(id)
+      reject(new Error('local file bridge timeout'))
+    }, FRAME_TIMEOUT_MS)
+    waiters.set(id, { mode, resolve, reject, timer })
+    const message: FrameRequest = { channel: CHANNEL, type: 'request', id, url, mode, maxBytes }
+    target.postMessage(message, '*')
+  })
 }
 
 function sendToBackground(action: string, url: string): Promise<string | undefined> {
@@ -105,7 +148,7 @@ export interface ReadLocalOptions {
 // Not allowed 日志, 但保证功能可用)
 async function readLocal(
   url: string,
-  mode: RequestMode,
+  mode: BufferedMode,
   fallbackAction: string,
   options?: ReadLocalOptions,
 ): Promise<string | undefined> {
@@ -131,6 +174,16 @@ export function readLocalText(
   options?: ReadLocalOptions,
 ): Promise<string | undefined> {
   return readLocal(url, 'text', fallbackAction, options)
+}
+
+/** 读取本地文件前缀，仅走扩展源 iframe。 */
+export async function readLocalHead(url: string, maxBytes = DEFAULT_HEAD_BYTES): Promise<LocalFileHead | undefined> {
+  if (!isLocalFileUrl(url)) return undefined
+  try {
+    return await readInFrame(url, 'head', maxBytes)
+  } catch {
+    return undefined
+  }
 }
 
 /** 读取二进制并转 data URI (本地图片内联导出用) */
