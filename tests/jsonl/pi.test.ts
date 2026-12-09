@@ -8,13 +8,14 @@ const FIXTURES = resolve(import.meta.dir, 'fixtures')
 const readFixture = (name: string) => readFileSync(resolve(FIXTURES, name), 'utf-8')
 
 describe('parseJsonlSession — detection & Pi adapter', () => {
-  test('returns null for unknown generic JSONL, empty input, and HF STS session header', () => {
+  test('returns null for unknown generic JSONL and empty input, and does not claim HF STS session header as Pi', () => {
     expect(parseJsonlSession('')).toBeNull()
     expect(parseJsonlSession('   \n\n  ')).toBeNull()
     expect(parseJsonlSession(readFixture('unknown.jsonl'))).toBeNull()
-    expect(
-      parseJsonlSession('{"type":"session","harness":"codex","id":"sts-1"}\n{"type":"message","role":"user","content":"hi"}'),
-    ).toBeNull()
+    const sts = parseJsonlSession(
+      '{"type":"session","harness":"codex","id":"sts-1"}\n{"type":"message","role":"user","content":"hi"}',
+    )
+    expect(sts?.meta.harness).toBe('sts')
   })
 
   test('detects Pi v3 session header, metadata, and turns', () => {

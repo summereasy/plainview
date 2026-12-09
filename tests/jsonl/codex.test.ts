@@ -44,7 +44,7 @@ describe('parseJsonlSession — Codex adapter', () => {
     expect(parseJsonlSession(piSample)?.meta.harness).toBe('pi')
 
     const stsSample = '{"type":"session","harness":"codex","id":"sts-1"}\n{"type":"message","role":"user","content":"hi"}'
-    expect(parseJsonlSession(stsSample)).toBeNull()
+    expect(parseJsonlSession(stsSample)?.meta.harness).toBe('sts')
 
     const genericSample = '{"id":1,"instructions":"bake at 180C"}\n{"id":2,"name":"cake"}'
     expect(parseJsonlSession(genericSample)).toBeNull()

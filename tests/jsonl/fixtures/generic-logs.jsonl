@@ -1,0 +1,3 @@
+{"timestamp":"2026-04-03T12:00:00Z","level":"info","service":"auth","msg":"server started","port":8080}
+{"timestamp":"2026-04-03T12:00:05Z","level":"warn","service":"auth","msg":"slow query","durationMs":412}
+{"timestamp":"2026-04-03T12:00:10Z","level":"error","service":"auth","msg":"connection reset","code":"ECONNRESET"}
