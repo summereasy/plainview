@@ -1408,6 +1408,36 @@ body.md-reader .md-reader__markdown-content .katex-display::-webkit-scrollbar-th
   white-space: nowrap;
 }
 
+.md-reader__side .md-reader__file-tree-row > .md-reader__file-tree-session {
+  padding-block: 2px;
+  line-height: 1.1;
+}
+
+.md-reader__file-tree-meta:not([hidden]) {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  color: var(--mdr-text-secondary);
+  font-size: 12px;
+  font-weight: normal;
+}
+
+.md-reader__file-tree-filename {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-reader__file-tree-size {
+  flex: none;
+  white-space: nowrap;
+}
+
+.md-reader__file-tree-size:empty {
+  display: none;
+}
+
 .md-reader__file-tree-item.expanded > button .md-reader__file-tree-caret {
   transform: rotate(90deg);
 }
