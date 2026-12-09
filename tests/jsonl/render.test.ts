@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseJsonlSession } from '@/content/jsonl'
 import { renderSessionHtml, renderItemDetailHtml, renderRawDrawerHtml } from '@/content/jsonl/render'
-import type { Session, ToolTraceItem } from '@/content/jsonl/types'
+import type { Session, ToolTraceItem, TraceItem } from '@/content/jsonl/types'
 import { createMarkdownRenderer, highlightCode, mermaidBlocks, resetMermaidBlocks } from '@/content/renderer'
 
 const FIXTURES = resolve(import.meta.dir, 'fixtures')
@@ -14,7 +14,94 @@ function makeSafeMdRenderer() {
   return createMarkdownRenderer({ config: { html: false } })
 }
 
+function makeSession(...itemsByTurn: TraceItem[][]): Session {
+  return {
+    meta: {
+      harness: 'pi',
+      harnessLabel: 'Pi',
+      turnCount: itemsByTurn.length,
+      totalLines: 0,
+      filteredProtocolCount: 0,
+      skippedMalformedCount: 0,
+    },
+    rawLines: [],
+    turns: itemsByTurn.map((items, index) => ({
+      index: index + 1,
+      id: `turn-${index + 1}`,
+      summary: `Question ${index + 1}`,
+      items,
+    })),
+  }
+}
+
 describe('renderSessionHtml — safety, modes, filters & pagination', () => {
+  test('escapes large Markdown code fences without syntax highlighting', () => {
+    const renderMarkdown = makeSafeMdRenderer()
+    const fence = (code: string) => '~~~js\n' + code + '\n~~~'
+    const line = 'const marker = "<script>"; // 中文\n'
+
+    expect(renderMarkdown(fence(line))).toContain('hljs-keyword')
+    const html = renderMarkdown(fence(line.repeat(1450)))
+    expect(html).toContain('const marker = &quot;&lt;script&gt;&quot;')
+    expect(html).not.toContain('hljs-keyword')
+    expect(html).not.toContain('<script>')
+  })
+
+  test('renders thousands of pipe-bearing log lines and a 100 KB code block in under 500 ms', () => {
+    const renderMarkdown = makeSafeMdRenderer()
+    const table = '| Group | Value |\n| Name | Size |\n| --- | --- |\n| Log | 42 |'
+    expect(renderMarkdown(table)).toContain('<table>')
+
+    const session = makeSession([
+      {
+        kind: 'user',
+        id: 'u1',
+        text: '# Trace\n\n' + 'info | parsing data\n'.repeat(3000) + '\n<script>log</script>\n\n' + table,
+        sourceLines: [],
+      },
+      {
+        kind: 'assistant',
+        id: 'a1',
+        text: '~~~js\n' + 'const answer = 42;\n'.repeat(6000) + '~~~',
+        sourceLines: [],
+      },
+    ])
+
+    const start = performance.now()
+    const html = renderSessionHtml(session, { mode: 'export', renderMarkdown })
+    expect(performance.now() - start).toBeLessThan(500)
+    expect(html).toContain('<h1>Trace</h1>')
+    expect(html).toContain('&lt;script&gt;log&lt;/script&gt;')
+    expect(html).toContain('const answer = 42;')
+    expect(html).not.toContain('hljs-keyword')
+    expect(html).not.toContain('<table>')
+  })
+
+  test('previews oversized user and assistant messages and includes their full text on demand or in exports', () => {
+    const text = '消息开头\n\n' + '中文🙂'.repeat(7300) + '\n\n**正文末尾**'
+    const user = { kind: 'user' as const, id: 'u1', text, sourceLines: [] }
+    const assistant = { kind: 'assistant' as const, id: 'a1', text, sourceLines: [] }
+    const session = makeSession([user, assistant])
+    const renderMarkdown = makeSafeMdRenderer()
+
+    const preview = renderSessionHtml(session, { mode: 'view', renderMarkdown })
+    expect(preview.match(/Show full content/g)).toHaveLength(2)
+    expect(preview.match(/data-truncated="true"/g)).toHaveLength(2)
+    expect(preview.includes('正文末尾')).toBe(false)
+
+    const expanded = renderSessionHtml(session, {
+      mode: 'view',
+      renderMarkdown,
+      fullOutputItemIds: new Set([user.id]),
+    })
+    expect(expanded.match(/Show full content/g)).toHaveLength(1)
+    expect(expanded.match(/<strong>正文末尾<\/strong>/g)).toHaveLength(1)
+
+    const exported = renderSessionHtml(session, { mode: 'export', renderMarkdown })
+    expect(exported.match(/<strong>正文末尾<\/strong>/g)).toHaveLength(2)
+    expect(exported.includes('Show full content')).toBe(false)
+  })
+
   test('renders Pi session header, turns, collapsed cards, and in-place raw source buttons in view mode', () => {
     const session = parseJsonlSession(readFixture('pi.jsonl'))!
     const html = renderSessionHtml(session, {
@@ -413,6 +500,74 @@ describe('renderSessionHtml — safety, modes, filters & pagination', () => {
     expect(exportHtml).toContain('data-turn-index="81"')
     expect(exportHtml).not.toContain('data-action="load-more"')
     expect(exportHtml).not.toContain('data-action="load-all"')
+  })
+
+  test('paginates a short session once its first Turn reaches 300 Trace Items', () => {
+    const session = makeSession(
+      Array.from({ length: 300 }, (_, index) => ({
+        kind: 'tool',
+        id: `tool-${index}`,
+        toolName: 'Read',
+        summary: 'small tool call',
+        sourceLines: [],
+      })),
+      [{ kind: 'user', id: 'later', text: 'Later question', sourceLines: [] }],
+    )
+    const renderMarkdown = makeSafeMdRenderer()
+    const firstPage = renderSessionHtml(session, { mode: 'view', renderMarkdown })
+    expect(firstPage).toContain('data-item-id="tool-299"')
+    expect(firstPage).toContain('Showing 1 of 2 turns')
+    expect(firstPage).toContain('Load more (+1)')
+    expect(firstPage).toContain('Load all (2)')
+    expect(firstPage).not.toContain('Later question')
+
+    const expanded = renderSessionHtml(session, { mode: 'view', maxTurns: 2, renderMarkdown })
+    expect(expanded).toContain('Later question')
+    expect(expanded).not.toContain('Load more')
+  })
+
+  test('paginates a short session when visible previews reach 200 KB across Turns', () => {
+    const text = 'x'.repeat(50 * 1024)
+    const session = makeSession(
+      [
+        { kind: 'user', id: 'u1', text, sourceLines: [] },
+        { kind: 'assistant', id: 'a1', text, sourceLines: [] },
+      ],
+      [
+        { kind: 'user', id: 'u2', text, sourceLines: [] },
+        { kind: 'assistant', id: 'a2', text, sourceLines: [] },
+      ],
+      [{ kind: 'user', id: 'u3', text: 'Final question', sourceLines: [] }],
+    )
+    const renderMarkdown = makeSafeMdRenderer()
+    const firstPage = renderSessionHtml(session, { mode: 'view', renderMarkdown })
+    expect(firstPage).toContain('Showing 2 of 3 turns')
+    expect(firstPage).not.toContain('Final question')
+
+    const exported = renderSessionHtml(session, { mode: 'export', renderMarkdown })
+    expect(exported).toContain('Final question')
+  })
+
+  test('defers a later oversized Turn whole and excludes hidden cards from the first-page budget', () => {
+    const session = makeSession(
+      [{ kind: 'user', id: 'u1', text: 'First question', sourceLines: [] }],
+      Array.from({ length: 310 }, (_, index) => ({
+        kind: 'tool',
+        id: `tool-${index}`,
+        toolName: 'Read',
+        summary: 'small tool call',
+        sourceLines: [],
+      })),
+      [{ kind: 'user', id: 'u3', text: 'Final question', sourceLines: [] }],
+    )
+    const renderMarkdown = makeSafeMdRenderer()
+    const firstPage = renderSessionHtml(session, { mode: 'view', renderMarkdown })
+    expect(firstPage).toContain('Showing 1 of 3 turns')
+    expect(firstPage).not.toContain('data-item-id="tool-0"')
+
+    const withoutTools = renderSessionHtml(session, { mode: 'view', showTools: false, renderMarkdown })
+    expect(withoutTools).toContain('Final question')
+    expect(withoutTools).not.toContain('Load more')
   })
 
   test('skips inner detail DOM and syntax highlighting for lazy cards until rendered on demand', () => {

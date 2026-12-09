@@ -149,13 +149,13 @@ export function mergeSourceLines(a: number[], b: number[]): number[] {
 
 export function extractFirstLineSummary(text: string, maxLen = 88): string {
   if (!text) return ''
-  const firstLine = text
-    .split(/\r\n|\n|\r/)
-    .map((line) => line.replace(/^#+\s*/, '').trim())
-    .find((line) => line.length > 0)
-  if (!firstLine) return ''
-  if (firstLine.length <= maxLen) return firstLine
-  return `${firstLine.slice(0, maxLen - 1).trimEnd()}…`
+  for (const [line] of text.matchAll(/[^\r\n]+/g)) {
+    const firstLine = line.replace(/^#+\s*/, '').trim()
+    if (!firstLine) continue
+    if (firstLine.length <= maxLen) return firstLine
+    return `${firstLine.slice(0, maxLen - 1).trimEnd()}…`
+  }
+  return ''
 }
 
 export function truncateTextByBytes(
@@ -166,11 +166,9 @@ export function truncateTextByBytes(
   if (totalBytes <= maxBytes) {
     return { preview: text, truncated: false, totalBytes }
   }
-  // Approximate char slice then refine by UTF-8 byte length
-  let end = Math.min(text.length, maxBytes)
-  while (end > 0 && getByteLength(text.slice(0, end)) > maxBytes) {
-    end = Math.floor(end * 0.9)
-  }
+  const end = textEncoder
+    ? textEncoder.encodeInto(text, new Uint8Array(maxBytes)).read
+    : maxBytes
   return { preview: text.slice(0, end), truncated: true, totalBytes }
 }
 
