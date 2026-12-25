@@ -465,6 +465,10 @@
   color: var(--mdr-text-secondary);
 }
 
+.md-reader__markdown-content .mdr-jsonl-code-block {
+  margin: 0;
+}
+
 .mdr-jsonl-code {
   margin: 0 !important;
   max-height: 460px;
@@ -623,10 +627,17 @@
   overflow: hidden;
 }
 
+.md-reader__markdown-content .mdr-jsonl-raw-block {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
 .mdr-jsonl-raw-drawer-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 4px 10px;
   border-bottom: 1px solid var(--mdr-border);
   background: var(--mdr-side-bg);

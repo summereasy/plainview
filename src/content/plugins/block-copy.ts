@@ -22,11 +22,24 @@ async function writeText(text: string): Promise<void> {
 export default function blockCopyPlugin(): void {
   const ctx = createPluginCtx()
   ctx.on('click', async (target: HTMLElement) => {
-    if (target.classList.contains('md-reader__btn--copy') || target.closest('.md-reader__btn--copy')) {
-      const btn = target.closest('.md-reader__btn--copy') as HTMLElement
+    const wrapBtn = target.closest('.md-reader__btn--wrap') as HTMLButtonElement | null
+    if (wrapBtn) {
+      const block = wrapBtn.closest('.md-reader__code-block') as HTMLElement | null
+      if (block) {
+        const isWrapped = block.classList.toggle('is-wrapped')
+        block.dataset.codeWrap = isWrapped ? 'true' : 'false'
+        wrapBtn.setAttribute('aria-pressed', String(isWrapped))
+        wrapBtn.title = isWrapped ? 'Unwrap lines' : 'Wrap lines'
+      }
+      return
+    }
+
+    const btn = target.closest('.md-reader__btn--copy') as HTMLElement | null
+    if (btn) {
       if (btn.classList.contains('copied')) return
 
-      const codeEl = btn.parentElement?.querySelector('code.hljs') as HTMLElement
+      const scope = btn.closest('.md-reader__code-block') ?? btn.closest('pre') ?? btn.parentElement
+      const codeEl = scope?.querySelector('code.hljs, code') as HTMLElement | null
       if (codeEl) {
         await writeText(codeEl.textContent || '')
         btn.classList.add('copied')

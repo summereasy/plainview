@@ -13,6 +13,14 @@ import type {
   UserTraceItem,
 } from './types'
 import {
+  COPY_BTN_HTML,
+  COPY_SVG,
+  SUCCESS_SVG,
+  renderCodeBlockHtml,
+  renderWrapButtonHtml,
+  sanitizeCodeClassToken,
+} from '../code-block'
+import {
   escapeHtml,
   extractFirstLineSummary,
   formatBytes,
@@ -34,9 +42,7 @@ const THINKING_PREVIEW_LENGTH = 96
 
 type TraceItemFilters = Pick<RenderSessionOptions, 'showThinking' | 'showTools'>
 
-export const COPY_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>`
-export const SUCCESS_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>`
-export const COPY_BTN_HTML = `<button type="button" class="md-reader__btn md-reader__btn--copy" title="Copy"><span class="md-reader__copy-icon">${COPY_SVG}</span><span class="md-reader__copy-success">${SUCCESS_SVG}</span></button>`
+export { COPY_SVG, SUCCESS_SVG, COPY_BTN_HTML }
 
 function renderCodeBlock(
   code: string,
@@ -44,13 +50,18 @@ function renderCodeBlock(
   mode: 'view' | 'export',
   highlight?: (code: string, lang?: string) => string,
 ): string {
-  const safeLangAttr = lang ? escapeHtml(lang) : ''
-  const safeLangClass = lang ? lang.replace(/[^a-zA-Z0-9_-]/g, '') : ''
+  const safeLangClass = lang ? sanitizeCodeClassToken(lang) : ''
   const inner = highlight ? highlight(code, lang) : escapeHtml(code)
-  const copyBtn = mode === 'view' ? COPY_BTN_HTML : ''
-  const langAttr = safeLangAttr ? ` lang="${safeLangAttr}"` : ''
-  const langClass = safeLangClass ? ` language-${safeLangClass}` : ''
-  return `<pre class="hljs-pre mdr-jsonl-code"><code class="hljs${langClass}"${langAttr}>${inner}</code>${copyBtn}</pre>`
+  const codeClass = safeLangClass ? `hljs language-${safeLangClass}` : 'hljs'
+  return renderCodeBlockHtml({
+    innerHtml: inner,
+    language: lang,
+    codeClass,
+    wrapperClass: 'mdr-jsonl-code-block',
+    preClass: 'mdr-jsonl-code',
+    interactive: mode === 'view',
+    omitEmptyHeader: mode === 'export',
+  })
 }
 
 function renderMediaList(media: MediaAttachment[] | undefined): string {
@@ -86,7 +97,7 @@ export function renderRawDrawerHtml(
 ): string {
   const shouldHighlight = Boolean(highlight) && getByteLength(rawSlice) <= thresholdBytes
   const body = shouldHighlight && highlight ? highlight(rawSlice, 'json') : escapeHtml(rawSlice)
-  return `<div class="mdr-jsonl-raw-drawer-head"><span>Raw JSON (${escapeHtml(label)})</span><button type="button" class="mdr-jsonl-raw-close" aria-label="Close raw JSON">×</button></div><pre class="hljs-pre mdr-jsonl-raw-pre"><code class="hljs language-json" lang="json">${body}</code>${COPY_BTN_HTML}</pre>`
+  return `<div class="md-reader__code-block mdr-jsonl-raw-block" data-code-wrap="false"><div class="mdr-jsonl-raw-drawer-head"><span>Raw JSON (${escapeHtml(label)})</span><div class="md-reader__code-actions">${renderWrapButtonHtml(false)}${COPY_BTN_HTML}<button type="button" class="mdr-jsonl-raw-close" aria-label="Close raw JSON">×</button></div></div><pre class="hljs-pre mdr-jsonl-raw-pre"><code class="hljs language-json" lang="json">${body}</code></pre></div>`
 }
 
 function renderPreviewControl(

@@ -10,7 +10,7 @@
 - **支持格式**：通过 `file://`、`http://`、`https://` 预览 `.md`、`.mdx`、`.mdc`、`.mkd`、`.markdown` 和 `.txt` 文件。
 - **扩展语法**：表格、任务列表、emoji、上标/下标、脚注、Alert、自定义容器、Highlight.js 代码高亮、KaTeX 数学公式和 Mermaid 图表。
 - **`.txt` JSON 自动美化**：自动识别并格式化高亮 `.txt` 中的 JSON（如 `tool-results/*.txt`），对 Anthropic `tool_result` 文本块数组提供 **Text Content / Formatted JSON** 一键切换。
-- **阅读交互**：代码块一键复制、图片点击放大预览、按需惰性填充的原文/渲染视图切换。
+- **阅读交互**：代码块独立顶栏、按块一键切换换行（`text`/`plaintext`/`txt` 默认换行）、一键复制、图片点击放大预览、按需惰性填充的原文/渲染视图切换。
 
 ### Agent Harness JSONL 会话日志查看器
 - **自动识别**：支持 **Pi**、**Codex**（新版与旧版扁平）、**Agy / Antigravity**、**Claude Code**（支持 `/rename` `custom-title` 与 `ai-title`）和 **HF STS-Format**；未知格式的 `.jsonl` 保持原生纯文本（可在 Popup 中开关）。

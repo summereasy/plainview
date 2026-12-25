@@ -35,7 +35,12 @@ function resolveCurrentTheme(data: StorageData): ExportTheme {
 function cleanContent(root: HTMLElement): void {
   root.className = 'md-content'
   root.removeAttribute('hidden')
-  root.querySelectorAll('.md-reader__btn--copy').forEach((el) => el.remove())
+  root
+    .querySelectorAll('.md-reader__code-actions, .md-reader__btn--copy, .md-reader__btn--wrap')
+    .forEach((el) => el.remove())
+  root.querySelectorAll('.md-reader__code-header').forEach((header) => {
+    if (!header.textContent?.trim()) header.remove()
+  })
   root.querySelectorAll('.md-reader__head-anchor').forEach((el) => el.remove())
 }
 

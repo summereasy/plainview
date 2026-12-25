@@ -10,7 +10,7 @@ Open-source Chromium browser extension for reading Markdown, plain text, and Age
 - **Supported files**: `.md`, `.mdx`, `.mdc`, `.mkd`, `.markdown`, and `.txt` over `file://`, `http://`, and `https://`.
 - **Rich rendering**: GFM tables, task lists, emoji, superscript/subscript, footnotes, alerts, custom containers, Highlight.js code blocks, KaTeX math, and Mermaid diagrams.
 - **Smart `.txt` JSON viewer**: Automatically formats and highlights JSON inside `.txt` files (e.g. `tool-results/*.txt`), with a one-click **Text Content / Formatted JSON** toggle for Anthropic `tool_result` text arrays.
-- **Quick interactions**: One-click code block copy, lightbox image zoom, and lazy raw/rendered view switching.
+- **Quick interactions**: Fixed code block headers with per-block line-wrap toggle (auto-wrapped for `text`/`plaintext`/`txt`), one-click copy, lightbox image zoom, and lazy raw/rendered view switching.
 
 ### Agent Harness JSONL Session Viewer
 - **Auto-detected formats**: **Pi**, **Codex** (envelope & legacy flat), **Agy / Antigravity**, **Claude Code** (including `/rename` `custom-title` and `ai-title`), and **HF STS-Format**. Unknown `.jsonl` files stay untouched as native plain text (toggleable in Popup).

@@ -8,6 +8,7 @@
  *   2. 把 mermaid 占位符换成渲染好的 SVG (扩展在 renderMermaidDiagrams 里做)
  */
 import { mdRender, mermaidBlocks } from '../src/content/renderer'
+import { renderCodeBlockHtml } from '../src/content/code-block'
 import { escapeHtml } from '../src/shared/export-template'
 import { MD_PLUGINS } from '../src/shared/types'
 import type { MdPlugin } from '../src/shared/types'
@@ -79,11 +80,17 @@ export function addHeadingIds(html: string): string {
 }
 
 /**
- * 导出后的 HTML 是静态页面, 代码块的复制按钮没有意义.
+ * 导出后的 HTML 是静态页面, 代码块的复制/换行按钮没有意义.
  * 与扩展 export-html.ts 里 cleanContent 的行为保持一致.
  */
 export function removeCopyButtons(html: string): string {
-  return html.replace(/<button\b[^>]*md-reader__btn--copy[^>]*>[\s\S]*?<\/button>/g, '')
+  return html
+    .replace(/<div\b[^>]*md-reader__code-actions[^>]*>[\s\S]*?<\/div>/g, '')
+    .replace(/<button\b[^>]*md-reader__btn--(?:copy|wrap)[^>]*>[\s\S]*?<\/button>/g, '')
+    .replace(
+      /<div\b[^>]*md-reader__code-header[^>]*>\s*(?:<span\b[^>]*md-reader__code-lang[^>]*>\s*<\/span>\s*)?<\/div>/g,
+      '',
+    )
 }
 
 export interface MermaidOutcome {
@@ -92,7 +99,12 @@ export interface MermaidOutcome {
 }
 
 function mermaidCodeBlock(code: string): string {
-  return `<pre class="hljs-pre"><code class="hljs language-mermaid">${escapeHtml(code)}</code></pre>`
+  return renderCodeBlockHtml({
+    innerHtml: escapeHtml(code),
+    language: 'mermaid',
+    codeClass: 'hljs language-mermaid',
+    interactive: false,
+  })
 }
 
 /**

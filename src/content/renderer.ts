@@ -16,22 +16,14 @@ import mAlert from './plugins/alert'
 import mCustomCheckbox from './plugins/custom-checkbox'
 import mMultimdTable from 'markdown-it-multimd-table'
 import { getByteLength } from './jsonl/utils'
+import {
+  escapeCodeHtml as escapeHtml,
+  renderCodeBlockHtml,
+  sanitizeCodeClassToken as sanitizeClassToken,
+} from './code-block'
 
 const HIGHLIGHT_MAX_BYTES = 50 * 1024
 const MAX_TABLE_PIPE_LINES = 200
-
-function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
-
-function sanitizeClassToken(str: string): string {
-  return str.replace(/[^a-zA-Z0-9_-]/g, '')
-}
 // Lazy mermaid: outputs <div> placeholders; actual rendering is async in renderer-entry.
 export const mermaidBlocks: string[] = []
 
@@ -50,12 +42,6 @@ function lazyMermaidPlugin(md: any, targetBlocks: string[] = mermaidBlocks) {
 
 import type { MdPlugin } from '@/shared/types'
 import { MD_PLUGINS } from '@/shared/types'
-
-// Copy button SVG icons
-const copySvg = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>`
-const successSvg = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>`
-
-const copyBtnHtml = `<button class="md-reader__btn md-reader__btn--copy" title="Copy"><span class="md-reader__copy-icon">${copySvg}</span><span class="md-reader__copy-success">${successSvg}</span></button>`
 
 type ResolvedTheme = 'light' | 'dark' | 'nordic' | 'claude' | 'catppuccin' | 'tokyo-night' | 'github-dark' | 'everforest' | 'catppuccin-latte' | 'github-light' | 'rose-pine-dawn' | 'everforest-light'
 
@@ -102,28 +88,43 @@ function initMarkdownIt(
     linkify: true,
     xhtmlOut: true,
     typographer: true,
-    highlight(str: string, language: string) {
-      const safeLangAttr = language ? escapeHtml(language) : ''
-      if (
-        language &&
-        str.length <= HIGHLIGHT_MAX_BYTES &&
-        getByteLength(str) <= HIGHLIGHT_MAX_BYTES &&
-        hljs.getLanguage(language)
-      ) {
-        try {
-          const highlighted = hljs.highlight(str, { language, ignoreIllegals: true }).value
-          return `<pre class="hljs-pre"><code class="hljs" lang="${safeLangAttr}">${highlighted}</code>${copyBtnHtml}</pre>`
-        } catch {
-          // fall through
-        }
-      }
-      const code = escapeHtml(str)
-      const safeLangClass = language ? sanitizeClassToken(language) : ''
-      const className = safeLangClass ? `hljs ${safeLangClass}` : 'hljs'
-      return `<pre class="hljs-pre"><code class="${className}">${code}</code>${copyBtnHtml}</pre>`
-    },
     ...config,
   })
+
+  md.renderer.rules.fence = (tokens, idx) => {
+    const token = tokens[idx]
+    const info = token.info ? md.utils.unescapeAll(token.info).trim() : ''
+    const language = info ? info.split(/(\s+)/g)[0] : ''
+    const str = token.content
+
+    let body: string
+    let codeClass = 'hljs'
+    if (
+      language &&
+      str.length <= HIGHLIGHT_MAX_BYTES &&
+      getByteLength(str) <= HIGHLIGHT_MAX_BYTES &&
+      hljs.getLanguage(language)
+    ) {
+      try {
+        body = hljs.highlight(str, { language, ignoreIllegals: true }).value
+      } catch {
+        body = escapeHtml(str)
+        const safeLangClass = sanitizeClassToken(language)
+        if (safeLangClass) codeClass = `hljs ${safeLangClass}`
+      }
+    } else {
+      body = escapeHtml(str)
+      const safeLangClass = language ? sanitizeClassToken(language) : ''
+      if (safeLangClass) codeClass = `hljs ${safeLangClass}`
+    }
+
+    return `${renderCodeBlockHtml({
+      innerHtml: body,
+      language,
+      codeClass,
+      interactive: true,
+    })}\n`
+  }
 
   // Parse email links
   md.linkify.set({ fuzzyEmail: true })

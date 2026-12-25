@@ -299,11 +299,30 @@ html.mdr-lightbox-open #mdr-theme-toggle {
     text-decoration: underline;
   }
 
+  .md-content .md-reader__code-block {
+    background: #f5f5f5 !important;
+    border-color: #d0d7de !important;
+  }
+
+  .md-content .md-reader__code-header {
+    background: #eceef1 !important;
+    border-bottom-color: #d0d7de !important;
+  }
+
+  .md-content .md-reader__code-lang {
+    color: #555 !important;
+  }
+
   .md-content pre,
   .md-content pre code,
   .md-content code {
     background: #f5f5f5 !important;
     color: #1a1a1a !important;
+  }
+
+  .md-content .md-reader__code-block > pre > code {
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
   }
 
   .md-content hr {
