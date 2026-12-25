@@ -86,7 +86,8 @@ export function addHeadingIds(html: string): string {
 export function removeCopyButtons(html: string): string {
   return html
     .replace(/<div\b[^>]*md-reader__code-actions[^>]*>[\s\S]*?<\/div>/g, '')
-    .replace(/<button\b[^>]*md-reader__btn--(?:copy|wrap)[^>]*>[\s\S]*?<\/button>/g, '')
+    .replace(/<button\b[^>]*md-reader__btn--(?:copy|wrap|pretty)[^>]*>[\s\S]*?<\/button>/g, '')
+    .replace(/<pre\b[^>]*data-code-view="[^"]*"[^>]*\bhidden\b[^>]*>[\s\S]*?<\/pre>/g, '')
     .replace(
       /<div\b[^>]*md-reader__code-header[^>]*>\s*(?:<span\b[^>]*md-reader__code-lang[^>]*>\s*<\/span>\s*)?<\/div>/g,
       '',

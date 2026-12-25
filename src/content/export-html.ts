@@ -36,8 +36,11 @@ function cleanContent(root: HTMLElement): void {
   root.className = 'md-content'
   root.removeAttribute('hidden')
   root
-    .querySelectorAll('.md-reader__code-actions, .md-reader__btn--copy, .md-reader__btn--wrap')
+    .querySelectorAll(
+      '.md-reader__code-actions, .md-reader__btn--copy, .md-reader__btn--wrap, .md-reader__btn--pretty',
+    )
     .forEach((el) => el.remove())
+  root.querySelectorAll('pre[data-code-view][hidden]').forEach((el) => el.remove())
   root.querySelectorAll('.md-reader__code-header').forEach((header) => {
     if (!header.textContent?.trim()) header.remove()
   })

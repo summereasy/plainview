@@ -21,6 +21,7 @@ import {
   renderCodeBlockHtml,
   sanitizeCodeClassToken as sanitizeClassToken,
 } from './code-block'
+import { preparePrettyJson } from './json-format'
 
 const HIGHLIGHT_MAX_BYTES = 50 * 1024
 const MAX_TABLE_PIPE_LINES = 200
@@ -98,6 +99,8 @@ function initMarkdownIt(
     const str = token.content
 
     let body: string
+    let prettyHtml: string | undefined
+    let defaultPretty = false
     let codeClass = 'hljs'
     if (
       language &&
@@ -107,6 +110,13 @@ function initMarkdownIt(
     ) {
       try {
         body = hljs.highlight(str, { language, ignoreIllegals: true }).value
+        if (language.toLowerCase() === 'json') {
+          const prepared = preparePrettyJson(str)
+          if (prepared) {
+            prettyHtml = hljs.highlight(prepared.pretty, { language: 'json', ignoreIllegals: true }).value
+            defaultPretty = prepared.defaultPretty
+          }
+        }
       } catch {
         body = escapeHtml(str)
         const safeLangClass = sanitizeClassToken(language)
@@ -120,6 +130,8 @@ function initMarkdownIt(
 
     return `${renderCodeBlockHtml({
       innerHtml: body,
+      prettyHtml,
+      defaultPretty,
       language,
       codeClass,
       interactive: true,

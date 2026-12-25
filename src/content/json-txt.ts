@@ -1,41 +1,12 @@
 import { escapeHtml, formatBytes, getByteLength, isRecord } from './jsonl/utils'
+import { formatJson } from './json-format'
 
 const JSON_TXT_MAX_BYTES = 2 * 1024 * 1024
 const JSON_TXT_HIGHLIGHT_MAX_BYTES = 200 * 1024
-const JSON_TXT_INDENT_MAX_DEPTH = 16
-const JSON_TOKENS = /"(?:[^"\\]*\\.)*[^"\\]*"|[{}\[\],:]|[^ \t\r\n{}\[\],:"]+/g
 const copyStatusTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
 
 export interface JsonTxtRenderResult {
   html: string
-}
-
-/** 仅调整已验证 JSON 的空白，避免重序列化改写大整数、转义和键顺序。 */
-function formatJson(raw: string): string {
-  let depth = 0
-  let previous = ''
-  let pretty = ''
-
-  for (const [token] of raw.matchAll(JSON_TOKENS)) {
-    const closes = token === '}' || token === ']'
-    const previousOpens = previous === '{' || previous === '['
-    if (closes) depth -= 1
-
-    // 深层结构保持紧凑，避免缩进按嵌套深度产生大量额外文本。
-    if (depth <= JSON_TXT_INDENT_MAX_DEPTH) {
-      if (closes ? !previousOpens : previousOpens || previous === ',') {
-        pretty += `\n${'  '.repeat(depth)}`
-      } else if (previous === ':') {
-        pretty += ' '
-      }
-    }
-
-    pretty += token
-    if (token === '{' || token === '[') depth += 1
-    previous = token
-  }
-
-  return pretty
 }
 
 function extractToolResultText(blocks: unknown[]): { text: string; multiline: boolean } | null {

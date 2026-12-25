@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createMarkdownRenderer } from '@/content/renderer'
 import { isDefaultWrapLanguage, sanitizeLanguageLabel } from '@/content/code-block'
+import { preparePrettyJson } from '@/content/json-format'
 import { getExportCss } from '@/shared/export-template'
 import { removeCopyButtons } from '../cli/render'
 
@@ -84,6 +85,58 @@ describe('Code block header & default wrapping', () => {
     expect(css).toContain('.md-content .md-reader__code-block')
     expect(css).toContain('.md-content .md-reader__code-header')
     expect(css).toContain('.md-content .md-reader__code-block.is-wrapped > pre > code')
+    expect(css).toContain('.md-content .md-reader__code-block > pre[hidden]')
     expect(css).not.toContain('code.hljs[lang]::before')
+  })
+})
+
+describe('JSON code block pretty-print toggle', () => {
+  const renderMd = createMarkdownRenderer()
+
+  test('defaults single-line valid JSON to pretty view while preserving lossless tokens', () => {
+    const raw = '{"id":900719925474099312345,"rate":1e-7,"answers":{"has_receipt":{"type":"noul","noul":0.9997}}}'
+    const html = renderMd(`\`\`\`json\n${raw}\n\`\`\``)
+
+    expect(html).toContain('class="md-reader__code-block is-pretty"')
+    expect(html).toContain('data-code-pretty="true"')
+    expect(html).toContain('md-reader__btn--pretty')
+    expect(html).toContain('aria-pressed="true"')
+    expect(html).toContain('data-code-view="pretty"><code')
+    expect(html).toContain('data-code-view="raw" hidden><code')
+    expect(html).toContain('900719925474099312345')
+    expect(html).toContain('1e-7')
+  })
+
+  test('keeps multi-line JSON in raw view by default while offering manual pretty toggle when formatting differs', () => {
+    const multiLine = '{\n    "a": 1,\n    "b": {"c": 2}\n}'
+    const html = renderMd(`\`\`\`json\n${multiLine}\n\`\`\``)
+
+    expect(html).not.toContain('is-pretty')
+    expect(html).toContain('data-code-pretty="false"')
+    expect(html).toContain('md-reader__btn--pretty')
+    expect(html).toContain('data-code-view="pretty" hidden><code')
+    expect(html).toContain('data-code-view="raw"><code')
+  })
+
+  test('omits pretty toggle for already-formatted JSON and invalid JSON snippets', () => {
+    const alreadyPretty = '{\n  "a": 1,\n  "b": [\n    2,\n    3\n  ]\n}'
+    expect(preparePrettyJson(alreadyPretty)).toBeNull()
+    const alreadyHtml = renderMd(`\`\`\`json\n${alreadyPretty}\n\`\`\``)
+    expect(alreadyHtml).not.toContain('md-reader__btn--pretty')
+    expect(alreadyHtml).not.toContain('data-code-view=')
+
+    const invalidJson = '{"a": 1, /* comment */ ...}'
+    expect(preparePrettyJson(invalidJson)).toBeNull()
+    const invalidHtml = renderMd(`\`\`\`json\n${invalidJson}\n\`\`\``)
+    expect(invalidHtml).not.toContain('md-reader__btn--pretty')
+  })
+
+  test('CLI export drops hidden alternate pre and keeps active pretty JSON view', () => {
+    const raw = '{"model":"d3-nano-oQ8e","usage":{"input_tokens":108}}'
+    const exported = removeCopyButtons(renderMd(`\`\`\`json\n${raw}\n\`\`\``))
+
+    expect(exported).not.toContain('md-reader__btn--pretty')
+    expect(exported).toContain('data-code-view="pretty"')
+    expect(exported).not.toContain('data-code-view="raw"')
   })
 })

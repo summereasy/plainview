@@ -22,6 +22,22 @@ async function writeText(text: string): Promise<void> {
 export default function blockCopyPlugin(): void {
   const ctx = createPluginCtx()
   ctx.on('click', async (target: HTMLElement) => {
+    const prettyBtn = target.closest('.md-reader__btn--pretty') as HTMLButtonElement | null
+    if (prettyBtn) {
+      const block = prettyBtn.closest('.md-reader__code-block') as HTMLElement | null
+      if (block) {
+        const isPretty = block.classList.toggle('is-pretty')
+        block.dataset.codePretty = isPretty ? 'true' : 'false'
+        prettyBtn.setAttribute('aria-pressed', String(isPretty))
+        prettyBtn.title = isPretty ? 'Show raw JSON' : 'Pretty-print JSON'
+        const activeView = isPretty ? 'pretty' : 'raw'
+        block.querySelectorAll<HTMLElement>(':scope > pre[data-code-view]').forEach((pre) => {
+          pre.hidden = pre.dataset.codeView !== activeView
+        })
+      }
+      return
+    }
+
     const wrapBtn = target.closest('.md-reader__btn--wrap') as HTMLButtonElement | null
     if (wrapBtn) {
       const block = wrapBtn.closest('.md-reader__code-block') as HTMLElement | null
@@ -39,7 +55,7 @@ export default function blockCopyPlugin(): void {
       if (btn.classList.contains('copied')) return
 
       const scope = btn.closest('.md-reader__code-block') ?? btn.closest('pre') ?? btn.parentElement
-      const codeEl = scope?.querySelector('code.hljs, code') as HTMLElement | null
+      const codeEl = scope?.querySelector('pre:not([hidden]) > code, code.hljs, code') as HTMLElement | null
       if (codeEl) {
         await writeText(codeEl.textContent || '')
         btn.classList.add('copied')

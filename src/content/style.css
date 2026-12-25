@@ -1709,6 +1709,10 @@ body.md-reader.side-expanded .md-reader__btn--side-expand {
   position: static;
 }
 
+.md-reader__markdown-content .md-reader__code-block > pre[hidden] {
+  display: none;
+}
+
 .md-reader__markdown-content .md-reader__code-block > pre > code {
   display: block;
   min-width: 100%;
@@ -2236,6 +2240,7 @@ body.md-reader.side-collapsed .md-reader__btn--side-expand {
   pointer-events: none;
 }
 
+.md-reader__btn--pretty[aria-pressed='true'],
 .md-reader__btn--wrap[aria-pressed='true'] {
   opacity: 1;
   color: var(--mdr-link);
@@ -2726,6 +2731,7 @@ body.md-reader.side-collapsed .md-reader__btn--side-expand {
   .md-reader__code-actions,
   .md-reader__btn--copy,
   .md-reader__btn--wrap,
+  .md-reader__btn--pretty,
   .md-reader__head-anchor {
     display: none !important;
   }

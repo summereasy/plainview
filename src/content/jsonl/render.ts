@@ -20,6 +20,7 @@ import {
   renderWrapButtonHtml,
   sanitizeCodeClassToken,
 } from '../code-block'
+import { preparePrettyJson } from '../json-format'
 import {
   escapeHtml,
   extractFirstLineSummary,
@@ -52,9 +53,20 @@ function renderCodeBlock(
 ): string {
   const safeLangClass = lang ? sanitizeCodeClassToken(lang) : ''
   const inner = highlight ? highlight(code, lang) : escapeHtml(code)
+  let prettyHtml: string | undefined
+  let defaultPretty = false
+  if (lang?.toLowerCase() === 'json' && getByteLength(code) <= DEFAULT_EXPAND_THRESHOLD_BYTES) {
+    const prepared = preparePrettyJson(code)
+    if (prepared) {
+      prettyHtml = highlight ? highlight(prepared.pretty, 'json') : escapeHtml(prepared.pretty)
+      defaultPretty = prepared.defaultPretty
+    }
+  }
   const codeClass = safeLangClass ? `hljs language-${safeLangClass}` : 'hljs'
   return renderCodeBlockHtml({
     innerHtml: inner,
+    prettyHtml,
+    defaultPretty,
     language: lang,
     codeClass,
     wrapperClass: 'mdr-jsonl-code-block',
